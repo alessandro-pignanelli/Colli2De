@@ -497,8 +497,9 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
     const auto dynamicVsDynamic = [&]()
     {
         treeFor(BodyType::Dynamic)
-            .findAllCollisions([&](ShapeId shapeAId, ShapeId shapeBId)
-                               { collisions[1].emplace_back(shapeAId, shapeBId); });
+            .findAllCollisions(
+                [&](ShapeId shapeAId, ShapeId shapeBId)
+                { collisions[1].emplace_back(std::min(shapeAId, shapeBId), std::max(shapeAId, shapeBId)); });
 
         // Sort to detect duplicates -> duplicates will be adjacent in the sorted vector
         std::sort(collisions[1].begin(), collisions[1].end());
@@ -526,8 +527,9 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
     const auto bulletVsBullet = [&]()
     {
         treeFor(BodyType::Bullet)
-            .findAllCollisions([&](ShapeId shapeAId, ShapeId shapeBId)
-                               { collisions[4].emplace_back(shapeAId, shapeBId); });
+            .findAllCollisions(
+                [&](ShapeId shapeAId, ShapeId shapeBId)
+                { collisions[4].emplace_back(std::min(shapeAId, shapeBId), std::max(shapeAId, shapeBId)); });
 
         // Sort to detect duplicates -> duplicates will be adjacent in the sorted vector
         std::sort(collisions[4].begin(), collisions[4].end());
@@ -592,7 +594,12 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
 
     std::vector<EntityCollision> collisionsInfo;
     const auto onCollision = [&](size_t i, std::vector<ShapeId>& collisions)
-    { narrowPhaseCollisions(shapesQueried[i], collisions, collisionsInfo); };
+    {
+        // A shape spanning several grid cells is found once per cell: sorting makes the duplicates adjacent
+        if constexpr (Method == PartitioningMethod::Grid)
+            std::sort(collisions.begin(), collisions.end());
+        narrowPhaseCollisions(shapesQueried[i], collisions, collisionsInfo);
+    };
 
     if (entity.mType != BodyType::Static)
     {

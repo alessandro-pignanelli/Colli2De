@@ -6,6 +6,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <map>
+#include <set>
 
 using namespace c2d;
 using Catch::Approx;
@@ -431,4 +432,65 @@ TEST_CASE("Registry serialization | With Partitioning", "[Registry][Serialize][D
     auto deserializedRegistry = Registry<int, PartitioningMethod::Grid>::deserialize(ss);
 
     CHECK(registry == deserializedRegistry);
+}
+
+namespace
+{
+
+template <typename RegistryType>
+void populateClusterSpanningManyCells(RegistryType& registry)
+{
+    // Large overlapping shapes, each spanning several grid cells
+    for (int id = 0; id < 40; ++id)
+    {
+        const float offset = static_cast<float>(id) * 0.7f;
+        const BodyType type = id % 5 == 0 ? BodyType::Static : BodyType::Dynamic;
+        registry.createEntity(id, type, Transform({offset, -offset * 0.5f}));
+        if (id % 2 == 0)
+            registry.addShape(id, makeRectangle({0.0f, 0.0f}, 12.0f, 9.0f));
+        else
+            registry.addShape(id, Circle{{0.0f, 0.0f}, 6.0f});
+    }
+}
+
+template <typename Collisions>
+std::set<std::pair<ShapeId, ShapeId>> uniqueShapePairs(const Collisions& collisions)
+{
+    std::set<std::pair<ShapeId, ShapeId>> pairs;
+    for (const auto& collision : collisions)
+        pairs.emplace(std::min(collision.shapeA, collision.shapeB), std::max(collision.shapeA, collision.shapeB));
+    return pairs;
+}
+
+} // namespace
+
+TEST_CASE("Registry with partitioning | Colliding pairs are reported once", "[Registry][Grid]")
+{
+    Registry<int, PartitioningMethod::Grid> gridRegistry(4);
+    Registry<int> registry;
+    populateClusterSpanningManyCells(gridRegistry);
+    populateClusterSpanningManyCells(registry);
+
+    const auto gridPairs = gridRegistry.getCollidingPairs();
+    const auto pairs = registry.getCollidingPairs();
+
+    CHECK(uniqueShapePairs(gridPairs).size() == gridPairs.size());
+    CHECK(uniqueShapePairs(gridPairs) == uniqueShapePairs(pairs));
+}
+
+TEST_CASE("Registry with partitioning | Collisions of an entity are reported once", "[Registry][Grid]")
+{
+    Registry<int, PartitioningMethod::Grid> gridRegistry(4);
+    Registry<int> registry;
+    populateClusterSpanningManyCells(gridRegistry);
+    populateClusterSpanningManyCells(registry);
+
+    for (int id = 0; id < 40; ++id)
+    {
+        const auto gridCollisions = gridRegistry.getCollisions(id);
+        const auto collisions = registry.getCollisions(id);
+
+        CHECK(uniqueShapePairs(gridCollisions).size() == gridCollisions.size());
+        CHECK(uniqueShapePairs(gridCollisions) == uniqueShapePairs(collisions));
+    }
 }
