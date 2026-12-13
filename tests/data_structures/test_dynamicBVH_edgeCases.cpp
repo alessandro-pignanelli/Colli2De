@@ -4,7 +4,10 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
+#include <memory_resource>
 #include <set>
+#include <thread>
+#include <vector>
 
 using namespace c2d;
 using namespace Catch;
@@ -72,4 +75,68 @@ TEST_CASE("DynamicBVH | piercing raycast keeps proxies with identical intersecti
     bvh.piercingRaycast(Ray{{-1.0f, 0.0f}, {1.0f, 0.0f}}, hits);
 
     CHECK(hits.size() == 4);
+}
+
+namespace
+{
+
+// Records whether any allocation reaches it from a thread other than the one that created it
+class ThreadCheckingResource : public std::pmr::memory_resource
+{
+  public:
+    bool isOnlyUsedByOwner() const
+    {
+        return mIsOnlyUsedByOwner;
+    }
+
+  private:
+    const std::thread::id mOwner = std::this_thread::get_id();
+    bool mIsOnlyUsedByOwner = true;
+
+    void* do_allocate(size_t bytes, size_t alignment) override
+    {
+        if (std::this_thread::get_id() != mOwner)
+            mIsOnlyUsedByOwner = false;
+        return std::pmr::new_delete_resource()->allocate(bytes, alignment);
+    }
+
+    void do_deallocate(void* pointer, size_t bytes, size_t alignment) override
+    {
+        std::pmr::new_delete_resource()->deallocate(pointer, bytes, alignment);
+    }
+
+    bool do_is_equal(const std::pmr::memory_resource& other) const noexcept override
+    {
+        return this == &other;
+    }
+};
+
+} // namespace
+
+TEST_CASE("DynamicBVH | batch query with a memory resource uses it from the calling thread only",
+          "[DynamicBVH][BatchQuery]")
+{
+    DynamicBVH<uint32_t> bvh;
+    for (uint32_t id = 0; id < 2000; ++id)
+        bvh.addProxy(id, {{float(id % 50), float(id / 50)}, {float(id % 50) + 1.5f, float(id / 50) + 1.5f}});
+
+    std::pmr::vector<std::pair<AABB, BitMaskType>> queries;
+    for (uint32_t i = 0; i < 20'000; ++i)
+        queries.emplace_back(AABB{{float(i % 45), float(i % 37)}, {float(i % 45) + 3.0f, float(i % 37) + 3.0f}}, ~0ull);
+
+    ThreadCheckingResource upstream;
+    std::pmr::monotonic_buffer_resource resource(64, &upstream);
+    std::vector<std::multiset<uint32_t>> results(queries.size());
+    bvh.batchQuery(resource,
+                   queries,
+                   [&](size_t index, std::pmr::vector<uint32_t>& hits)
+                   { results[index] = std::multiset<uint32_t>(hits.begin(), hits.end()); });
+
+    CHECK(upstream.isOnlyUsedByOwner());
+    for (size_t i = 0; i < queries.size(); i += 997)
+    {
+        std::vector<uint32_t> expected;
+        bvh.query(queries[i].first, expected);
+        CHECK(results[i] == std::multiset<uint32_t>(expected.begin(), expected.end()));
+    }
 }

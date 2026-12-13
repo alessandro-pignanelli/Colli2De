@@ -139,7 +139,8 @@ class DynamicBVH
     // Calls onLeaf(const BVHNode<IdType>&) for every leaf overlapping the AABB and matching the mask
     template <typename OnLeaf>
     void queryLeaves(AABB queryAABB, BitMaskType maskBits, OnLeaf&& onLeaf) const;
-    // Callback signature: void(size_t queryIndex, std::pmr::vector<IdType>& hits)
+    // Callback signature: void(size_t queryIndex, std::pmr::vector<IdType>& hits). Runs on the calling thread, since
+    // the memory resource is not thread safe
     template <typename Callback>
     void batchQuery(std::pmr::monotonic_buffer_resource& poolResource,
                     const std::pmr::vector<std::pair<AABB, BitMaskType>>& queries,
@@ -954,15 +955,15 @@ void DynamicBVH<IdType>::batchQuery(std::pmr::monotonic_buffer_resource& poolRes
                                     const std::pmr::vector<std::pair<AABB, BitMaskType>>& queries,
                                     Callback&& callback) const
 {
-    C2D_PARALLEL_FOR(0,
-                     queries.size(),
-                     [&](size_t i)
-                     {
-                         std::pmr::vector<IdType> hits{&poolResource};
-                         query(queries[i].first, hits, queries[i].second);
-                         if (!hits.empty())
-                             callback(i, hits);
-                     });
+    // The resource is not thread safe: the queries run on the calling thread and reuse one hits vector
+    std::pmr::vector<IdType> hits{&poolResource};
+    for (size_t i = 0; i < queries.size(); ++i)
+    {
+        hits.clear();
+        query(queries[i].first, hits, queries[i].second);
+        if (!hits.empty())
+            callback(i, hits);
+    }
 }
 
 template <typename IdType>
