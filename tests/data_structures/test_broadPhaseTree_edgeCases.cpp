@@ -4,6 +4,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
+#include <set>
+#include <vector>
 
 using namespace c2d;
 using namespace Catch;
@@ -47,4 +49,50 @@ TEST_CASE("BroadPhaseTree | raycastFirstHit detects grazing rays", "[BroadPhaseT
     auto hit2 = tree.firstHitRaycast(ray2);
     REQUIRE(hit2.has_value());
     REQUIRE(hit2->id == 1);
+}
+
+namespace
+{
+
+std::set<uint32_t> hitIds(const std::set<RaycastInfo<uint32_t>>& hits)
+{
+    std::set<uint32_t> ids;
+    for (const auto& hit : hits)
+        ids.insert(hit.id);
+    return ids;
+}
+
+} // namespace
+
+TEST_CASE("BroadPhaseTree | piercing raycast finds the same proxies as a single BVH in every direction",
+          "[BroadPhaseTree][Raycast]")
+{
+    constexpr int32_t cellSize = 4;
+    BroadPhaseTree<uint32_t> grid(cellSize);
+    DynamicBVH<uint32_t> bvh(0.0f);
+
+    // Small boxes on a lattice around the origin, crossing many cells in both positive and negative coordinates
+    uint32_t id = 0;
+    for (int32_t x = -20; x <= 20; ++x)
+        for (int32_t y = -20; y <= 20; ++y, ++id)
+        {
+            const AABB box{{x * 1.5f + 0.1f, y * 1.5f + 0.2f}, {x * 1.5f + 0.4f, y * 1.5f + 0.5f}};
+            grid.addProxy(id, box);
+            bvh.addProxy(id, box);
+        }
+
+    const std::vector<Vec2> ends{{27.0f, 9.0f}, {-27.0f, 9.0f}, {27.0f, -9.0f}, {-27.0f, -9.0f},
+                                 {9.0f, 27.0f}, {-9.0f, 27.0f}, {9.0f, -27.0f}, {-9.0f, -27.0f}};
+    for (const Vec2 end : ends)
+    {
+        const Ray ray{{0.33f, -0.21f}, end};
+        std::set<RaycastInfo<uint32_t>> gridHits;
+        std::set<RaycastInfo<uint32_t>> bvhHits;
+        grid.piercingRaycast(ray, gridHits);
+        bvh.piercingRaycast(ray, bvhHits);
+
+        INFO("Ray end: " << end.x << ", " << end.y);
+        CHECK_FALSE(bvhHits.empty());
+        CHECK(hitIds(gridHits) == hitIds(bvhHits));
+    }
 }

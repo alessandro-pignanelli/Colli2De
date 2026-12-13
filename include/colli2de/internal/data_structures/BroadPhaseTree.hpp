@@ -436,24 +436,23 @@ std::optional<RaycastInfo<IdType>> BroadPhaseTree<IdType>::firstHitRaycast(Ray r
             continue;
         }
 
-        const auto nextCellX = currentCell.x + directionX;
-        const auto nextCellY = currentCell.y + directionY;
+        // The ray leaves the cell through its right/top edge when moving forward, through its left/bottom otherwise
+        const auto exitX = static_cast<float>(directionX > 0 ? currentCell.x + mCellSize : currentCell.x);
+        const auto exitY = static_cast<float>(directionY > 0 ? currentCell.y + mCellSize : currentCell.y);
 
-        // Calculate the next intersection point with the grid lines
-        const float timeX = (nextCellX - currentPoint.x) / direction.x;
-        const float timeY = (nextCellY - currentPoint.y) / direction.y;
+        // Fraction of the segment needed to reach the next vertical and horizontal grid lines
+        const float timeX = (exitX - currentPoint.x) / direction.x;
+        const float timeY = (exitY - currentPoint.y) / direction.y;
 
         if (timeX < timeY)
         {
-            // Move to the next vertical grid line
-            currentPoint.x = nextCellX;
+            currentPoint.x = exitX;
             currentPoint.y += direction.y * timeX;
             currentCell.x += directionX;
         }
         else
         {
-            // Move to the next horizontal grid line
-            currentPoint.y = nextCellY;
+            currentPoint.y = exitY;
             currentPoint.x += direction.x * timeY;
             currentCell.y += directionY;
         }
@@ -503,24 +502,23 @@ void BroadPhaseTree<IdType>::piercingRaycast(Ray ray, std::set<RaycastInfo<IdTyp
             continue;
         }
 
-        const auto nextCellX = currentCell.x + directionX;
-        const auto nextCellY = currentCell.y + directionY;
+        // The ray leaves the cell through its right/top edge when moving forward, through its left/bottom otherwise
+        const auto exitX = static_cast<float>(directionX > 0 ? currentCell.x + mCellSize : currentCell.x);
+        const auto exitY = static_cast<float>(directionY > 0 ? currentCell.y + mCellSize : currentCell.y);
 
-        // Calculate the next intersection point with the grid lines
-        const float timeX = (nextCellX - currentPoint.x) / direction.x;
-        const float timeY = (nextCellY - currentPoint.y) / direction.y;
+        // Fraction of the segment needed to reach the next vertical and horizontal grid lines
+        const float timeX = (exitX - currentPoint.x) / direction.x;
+        const float timeY = (exitY - currentPoint.y) / direction.y;
 
         if (timeX < timeY)
         {
-            // Move to the next vertical grid line
-            currentPoint.x = nextCellX;
+            currentPoint.x = exitX;
             currentPoint.y += direction.y * timeX;
             currentCell.x += directionX;
         }
         else
         {
-            // Move to the next horizontal grid line
-            currentPoint.y = nextCellY;
+            currentPoint.y = exitY;
             currentPoint.x += direction.x * timeY;
             currentCell.y += directionY;
         }
