@@ -106,6 +106,14 @@ class Registry
     }
 
   private:
+    template <IsRay RayType>
+    std::optional<std::pair<float, float>> narrowPhaseRaycast(ShapeId shapeId, RayType ray) const;
+    template <IsRay RayType>
+    std::optional<RaycastHit<std::pair<EntityId, ShapeId>>> firstHitRayCastImpl(RayType ray,
+                                                                                BitMaskType maskBits) const;
+    template <IsRay RayType>
+    std::set<RaycastHit<std::pair<EntityId, ShapeId>>> rayCastImpl(RayType ray, BitMaskType maskBits) const;
+
     struct ShapeInstance
     {
         ShapeVariant mShape;
@@ -876,321 +884,108 @@ bool Registry<EntityId, Method>::areColliding(EntityId entityAId, EntityId entit
 }
 
 template <typename EntityId, PartitioningMethod Method>
+template <IsRay RayType>
+std::optional<std::pair<float, float>> Registry<EntityId, Method>::narrowPhaseRaycast(ShapeId shapeId,
+                                                                                      RayType ray) const
+{
+    const auto& shape = mShapes[shapeId];
+    if (!shape.mIsActive)
+        return std::nullopt;
+
+    const auto entityId = mShapeEntity[shapeId];
+    const auto& entity = mEntities.at(entityId);
+    if (entity.mType != BodyType::Bullet)
+        return std::visit([&](const auto& shapeConcrete) { return raycast(shapeConcrete, entity.mTransform, ray); },
+                          shape.mShape);
+
+    const auto& previousTransform = mBulletPreviousTransforms.at(entityId);
+    return std::visit([&](const auto& shapeConcrete)
+                      { return sweep(shapeConcrete, previousTransform, entity.mTransform, ray); },
+                      shape.mShape);
+}
+
+template <typename EntityId, PartitioningMethod Method>
+template <IsRay RayType>
+std::optional<RaycastHit<std::pair<EntityId, ShapeId>>> Registry<EntityId, Method>::firstHitRayCastImpl(
+    RayType ray, BitMaskType maskBits) const
+{
+    using HitType = RaycastHit<std::pair<EntityId, ShapeId>>;
+    std::optional<HitType> bestHit;
+    float bestEntryTime = std::numeric_limits<float>::max();
+
+    // A shape cannot be hit before its bounding box: the trees skip every box entered after the best hit so far
+    const auto onProxyHit = [&](ShapeId shapeId, float)
+    {
+        const auto narrowHit = narrowPhaseRaycast(shapeId, ray);
+        if (narrowHit && narrowHit->first < bestEntryTime)
+        {
+            bestEntryTime = narrowHit->first;
+            bestHit = HitType::fromRay({mShapeEntity[shapeId], shapeId}, ray, *narrowHit);
+        }
+        return bestEntryTime;
+    };
+
+    for (const BodyType type : {BodyType::Static, BodyType::Dynamic, BodyType::Bullet})
+        treeFor(type).raycast(ray, onProxyHit, maskBits, bestEntryTime);
+
+    return bestHit;
+}
+
+template <typename EntityId, PartitioningMethod Method>
+template <IsRay RayType>
+std::set<RaycastHit<std::pair<EntityId, ShapeId>>> Registry<EntityId, Method>::rayCastImpl(RayType ray,
+                                                                                           BitMaskType maskBits) const
+{
+    std::vector<ShapeId> candidates;
+    const auto onProxyHit = [&](ShapeId shapeId, float)
+    {
+        candidates.push_back(shapeId);
+        return std::numeric_limits<float>::max();
+    };
+    for (const BodyType type : {BodyType::Static, BodyType::Dynamic, BodyType::Bullet})
+        treeFor(type).raycast(ray, onProxyHit, maskBits);
+
+    // A shape spanning several grid cells is found once per cell
+    if constexpr (Method == PartitioningMethod::Grid)
+    {
+        std::sort(candidates.begin(), candidates.end());
+        candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+    }
+
+    using HitType = RaycastHit<std::pair<EntityId, ShapeId>>;
+    std::set<HitType> hits;
+    for (const ShapeId shapeId : candidates)
+        if (const auto narrowHit = narrowPhaseRaycast(shapeId, ray))
+            hits.insert(HitType::fromRay({mShapeEntity[shapeId], shapeId}, ray, *narrowHit));
+    return hits;
+}
+
+template <typename EntityId, PartitioningMethod Method>
 std::optional<RaycastHit<std::pair<EntityId, ShapeId>>> Registry<EntityId, Method>::firstHitRayCast(
     Ray ray, BitMaskType maskBits) const
 {
-    std::optional<RaycastHit<std::pair<EntityId, ShapeId>>> bestHit;
-    float bestEntryTime = std::numeric_limits<float>::max();
-
-    std::set<typename DynamicBVH<ShapeId>::RaycastInfo> staticHits, dynamicHits, bulletHits;
-    treeFor(BodyType::Static).piercingRaycast(ray, staticHits, maskBits);
-    treeFor(BodyType::Dynamic).piercingRaycast(ray, dynamicHits, maskBits);
-    treeFor(BodyType::Bullet).piercingRaycast(ray, bulletHits, maskBits);
-
-    uint32_t toCheck = staticHits.size();
-    for (const auto& hit : staticHits)
-    {
-        const auto shapeId = hit.id;
-        const auto entityId = mShapeEntity[shapeId];
-        const auto& shape = mShapes[shapeId];
-        const auto& entity = mEntities.at(entityId);
-
-        if (!shape.mIsActive)
-            continue;
-
-        const auto narrowHit = std::visit(
-            [&](const auto& shapeConcrete) { return raycast(shapeConcrete, entity.mTransform, ray); }, shape.mShape);
-
-        if (narrowHit && narrowHit->first < bestEntryTime)
-        {
-            bestEntryTime = narrowHit->first;
-            bestHit = RaycastHit<std::pair<EntityId, ShapeId>>::fromRay({entityId, shapeId}, ray, *narrowHit);
-            toCheck = 5; // Check 5 other hits after finding the first one
-        }
-
-        if (--toCheck == 0)
-            break;
-    }
-
-    toCheck = dynamicHits.size();
-    for (const auto& hit : dynamicHits)
-    {
-        const auto shapeId = hit.id;
-        const auto entityId = mShapeEntity[shapeId];
-        const auto& shape = mShapes[shapeId];
-        const auto& entity = mEntities.at(entityId);
-
-        if (!shape.mIsActive)
-            continue;
-
-        const auto narrowHit = std::visit(
-            [&](const auto& shapeConcrete) { return raycast(shapeConcrete, entity.mTransform, ray); }, shape.mShape);
-
-        if (narrowHit && narrowHit->first < bestEntryTime)
-        {
-            bestEntryTime = narrowHit->first;
-            bestHit = RaycastHit<std::pair<EntityId, ShapeId>>::fromRay({entityId, shapeId}, ray, *narrowHit);
-            toCheck = 5; // Check 5 other hits after finding the first one
-        }
-
-        if (--toCheck == 0)
-            break;
-    }
-
-    toCheck = bulletHits.size();
-    for (const auto& hit : bulletHits)
-    {
-        const auto shapeId = hit.id;
-        const auto entityId = mShapeEntity[shapeId];
-        const auto& shape = mShapes[shapeId];
-        const auto& entity = mEntities.at(entityId);
-
-        if (!shape.mIsActive)
-            continue;
-
-        const auto& previousTransform = mBulletPreviousTransforms.at(entityId);
-        const auto narrowHit = std::visit([&](const auto& shapeConcrete)
-                                          { return sweep(shapeConcrete, previousTransform, entity.mTransform, ray); },
-                                          shape.mShape);
-
-        if (narrowHit && narrowHit->first < bestEntryTime)
-        {
-            bestEntryTime = narrowHit->first;
-            bestHit = RaycastHit<std::pair<EntityId, ShapeId>>::fromRay({entityId, shapeId}, ray, *narrowHit);
-            toCheck = 5; // Check 5 other hits after finding the first one
-        }
-
-        if (--toCheck == 0)
-            break;
-    }
-
-    return bestHit;
+    return firstHitRayCastImpl(ray, maskBits);
 }
 
 template <typename EntityId, PartitioningMethod Method>
 std::optional<RaycastHit<std::pair<EntityId, ShapeId>>> Registry<EntityId, Method>::firstHitRayCast(
     InfiniteRay ray, BitMaskType maskBits) const
 {
-    std::set<typename DynamicBVH<ShapeId>::RaycastInfo> staticHits, dynamicHits, bulletHits;
-    treeFor(BodyType::Static).piercingRaycast(ray, staticHits, maskBits);
-    treeFor(BodyType::Dynamic).piercingRaycast(ray, dynamicHits, maskBits);
-    treeFor(BodyType::Bullet).piercingRaycast(ray, bulletHits, maskBits);
-
-    std::optional<RaycastHit<std::pair<EntityId, ShapeId>>> bestHit;
-    float bestEntryTime = std::numeric_limits<float>::max();
-
-    uint32_t toCheck = staticHits.size();
-    for (const auto& hit : staticHits)
-    {
-        const auto shapeId = hit.id;
-        const auto entityId = mShapeEntity[shapeId];
-        const auto& shape = mShapes[shapeId];
-        const auto& entity = mEntities.at(entityId);
-
-        if (!shape.mIsActive)
-            continue;
-
-        const auto narrowHit = std::visit(
-            [&](const auto& shapeConcrete) { return raycast(shapeConcrete, entity.mTransform, ray); }, shape.mShape);
-
-        if (narrowHit && narrowHit->first < bestEntryTime)
-        {
-            bestEntryTime = narrowHit->first;
-            bestHit = RaycastHit<std::pair<EntityId, ShapeId>>::fromRay({entityId, shapeId}, ray, *narrowHit);
-            toCheck = 5; // Check 5 other hits after finding the first one
-        }
-
-        if (--toCheck == 0)
-            break;
-    }
-
-    toCheck = dynamicHits.size();
-    for (const auto& hit : dynamicHits)
-    {
-        const auto shapeId = hit.id;
-        const auto entityId = mShapeEntity[shapeId];
-        const auto& shape = mShapes[shapeId];
-        const auto& entity = mEntities.at(entityId);
-
-        if (!shape.mIsActive)
-            continue;
-
-        const auto narrowHit = std::visit(
-            [&](const auto& shapeConcrete) { return raycast(shapeConcrete, entity.mTransform, ray); }, shape.mShape);
-
-        if (narrowHit && narrowHit->first < bestEntryTime)
-        {
-            bestEntryTime = narrowHit->first;
-            bestHit = RaycastHit<std::pair<EntityId, ShapeId>>::fromRay({entityId, shapeId}, ray, *narrowHit);
-            toCheck = 5; // Check 5 other hits after finding the first one
-        }
-
-        if (--toCheck == 0)
-            break;
-    }
-
-    toCheck = bulletHits.size();
-    for (const auto& hit : bulletHits)
-    {
-        const auto shapeId = hit.id;
-        const auto entityId = mShapeEntity[shapeId];
-        const auto& shape = mShapes[shapeId];
-        const auto& entity = mEntities.at(entityId);
-
-        if (!shape.mIsActive)
-            continue;
-
-        const auto& previousTransform = mBulletPreviousTransforms.at(entityId);
-        const auto narrowHit = std::visit([&](const auto& shapeConcrete)
-                                          { return sweep(shapeConcrete, previousTransform, entity.mTransform, ray); },
-                                          shape.mShape);
-
-        if (narrowHit && narrowHit->first < bestEntryTime)
-        {
-            bestEntryTime = narrowHit->first;
-            bestHit = RaycastHit<std::pair<EntityId, ShapeId>>::fromRay({entityId, shapeId}, ray, *narrowHit);
-            toCheck = 5; // Check 5 other hits after finding the first one
-        }
-
-        if (--toCheck == 0)
-            break;
-    }
-
-    return bestHit;
+    return firstHitRayCastImpl(ray, maskBits);
 }
 
 template <typename EntityId, PartitioningMethod Method>
 std::set<RaycastHit<std::pair<EntityId, ShapeId>>> Registry<EntityId, Method>::rayCast(Ray ray,
                                                                                        BitMaskType maskBits) const
 {
-    std::set<typename DynamicBVH<ShapeId>::RaycastInfo> staticHits, dynamicHits, bulletHits;
-    treeFor(BodyType::Static).piercingRaycast(ray, staticHits, maskBits);
-    treeFor(BodyType::Dynamic).piercingRaycast(ray, dynamicHits, maskBits);
-    treeFor(BodyType::Bullet).piercingRaycast(ray, bulletHits, maskBits);
-
-    std::set<RaycastHit<std::pair<EntityId, ShapeId>>> hits;
-
-    for (const auto& hit : staticHits)
-    {
-        const auto shapeId = hit.id;
-        const auto entityId = mShapeEntity[shapeId];
-        const auto& shape = mShapes[shapeId];
-        const auto& entity = mEntities.at(entityId);
-
-        if (!shape.mIsActive)
-            continue;
-
-        const auto narrowHit = std::visit(
-            [&](const auto& shapeConcrete) { return raycast(shapeConcrete, entity.mTransform, ray); }, shape.mShape);
-
-        if (narrowHit)
-            hits.insert(RaycastHit<std::pair<EntityId, ShapeId>>::fromRay({entityId, shapeId}, ray, *narrowHit));
-    }
-
-    for (const auto& hit : dynamicHits)
-    {
-        const auto shapeId = hit.id;
-        const auto entityId = mShapeEntity[shapeId];
-        const auto& shape = mShapes[shapeId];
-        const auto& entity = mEntities.at(entityId);
-
-        if (!shape.mIsActive)
-            continue;
-
-        const auto narrowHit = std::visit(
-            [&](const auto& shapeConcrete) { return raycast(shapeConcrete, entity.mTransform, ray); }, shape.mShape);
-
-        if (narrowHit)
-            hits.insert(RaycastHit<std::pair<EntityId, ShapeId>>::fromRay({entityId, shapeId}, ray, *narrowHit));
-    }
-
-    for (const auto& hit : bulletHits)
-    {
-        const auto shapeId = hit.id;
-        const auto entityId = mShapeEntity[shapeId];
-        const auto& shape = mShapes[shapeId];
-        const auto& entity = mEntities.at(entityId);
-
-        if (!shape.mIsActive)
-            continue;
-
-        const auto& previousTransform = mBulletPreviousTransforms.at(entityId);
-        const auto narrowHit = std::visit([&](const auto& shapeConcrete)
-                                          { return sweep(shapeConcrete, previousTransform, entity.mTransform, ray); },
-                                          shape.mShape);
-
-        if (narrowHit)
-            hits.insert(RaycastHit<std::pair<EntityId, ShapeId>>::fromRay({entityId, shapeId}, ray, *narrowHit));
-    }
-
-    return hits;
+    return rayCastImpl(ray, maskBits);
 }
 
 template <typename EntityId, PartitioningMethod Method>
 std::set<RaycastHit<std::pair<EntityId, ShapeId>>> Registry<EntityId, Method>::rayCast(InfiniteRay ray,
                                                                                        BitMaskType maskBits) const
 {
-    std::set<typename DynamicBVH<ShapeId>::RaycastInfo> staticHits, dynamicHits, bulletHits;
-    treeFor(BodyType::Static).piercingRaycast(ray, staticHits, maskBits);
-    treeFor(BodyType::Dynamic).piercingRaycast(ray, dynamicHits, maskBits);
-    treeFor(BodyType::Bullet).piercingRaycast(ray, bulletHits, maskBits);
-
-    std::set<RaycastHit<std::pair<EntityId, ShapeId>>> hits;
-
-    for (const auto& hit : staticHits)
-    {
-        const auto shapeId = hit.id;
-        const auto entityId = mShapeEntity[shapeId];
-        const auto& shape = mShapes[shapeId];
-        const auto& entity = mEntities.at(entityId);
-
-        if (!shape.mIsActive)
-            continue;
-
-        const auto narrowHit = std::visit(
-            [&](const auto& shapeConcrete) { return raycast(shapeConcrete, entity.mTransform, ray); }, shape.mShape);
-
-        if (narrowHit)
-            hits.insert(RaycastHit<std::pair<EntityId, ShapeId>>::fromRay({entityId, shapeId}, ray, *narrowHit));
-    }
-
-    for (const auto& hit : dynamicHits)
-    {
-        const auto shapeId = hit.id;
-        const auto entityId = mShapeEntity[shapeId];
-        const auto& shape = mShapes[shapeId];
-        const auto& entity = mEntities.at(entityId);
-
-        if (!shape.mIsActive)
-            continue;
-
-        const auto narrowHit = std::visit(
-            [&](const auto& shapeConcrete) { return raycast(shapeConcrete, entity.mTransform, ray); }, shape.mShape);
-
-        if (narrowHit)
-            hits.insert(RaycastHit<std::pair<EntityId, ShapeId>>::fromRay({entityId, shapeId}, ray, *narrowHit));
-    }
-
-    for (const auto& hit : bulletHits)
-    {
-        const auto shapeId = hit.id;
-        const auto entityId = mShapeEntity[shapeId];
-        const auto& shape = mShapes[shapeId];
-        const auto& entity = mEntities.at(entityId);
-
-        if (!shape.mIsActive)
-            continue;
-
-        const auto& previousTransform = mBulletPreviousTransforms.at(entityId);
-        const auto narrowHit = std::visit([&](const auto& shapeConcrete)
-                                          { return sweep(shapeConcrete, previousTransform, entity.mTransform, ray); },
-                                          shape.mShape);
-
-        if (narrowHit)
-            hits.insert(RaycastHit<std::pair<EntityId, ShapeId>>::fromRay({entityId, shapeId}, ray, *narrowHit));
-    }
-
-    return hits;
+    return rayCastImpl(ray, maskBits);
 }
 
 template <typename EntityId, PartitioningMethod Method>

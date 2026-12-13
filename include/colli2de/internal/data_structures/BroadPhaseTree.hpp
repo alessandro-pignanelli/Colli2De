@@ -77,7 +77,8 @@ inline GridCell getCellFor(c2d::Vec2 position, int32_t cellSize)
             .y = int32_t(position.y) - (position.y >= 0 ? posY % cellSize : (posY % cellSize) + cellSize)};
 }
 
-inline void forEachCell(c2d::AABB boundingBox, int32_t cellSize, std::function<void(GridCell)> callback)
+template <typename Callback>
+void forEachCell(c2d::AABB boundingBox, int32_t cellSize, Callback&& callback)
 {
     const GridCell startCell = getCellFor(boundingBox.min, cellSize);
     const GridCell endCell = getCellFor(boundingBox.max, cellSize);
@@ -111,17 +112,29 @@ class BroadPhaseTree
     void query(AABB queryBoundingBox,
                std::vector<IdType, Allocator>& intersections,
                BitMaskType maskBits = ~0ull) const;
-    void batchQuery(const std::vector<std::pair<AABB, BitMaskType>>& queries,
-                    const std::function<void(size_t, std::vector<IdType>&)>& callback) const;
-    void findAllCollisions(const std::function<void(IdType, IdType)>& callback) const;
-    void findAllCollisions(const BroadPhaseTree<IdType>& other,
-                           const std::function<void(IdType, IdType)>& callback) const;
+    // Callback signature: void(size_t queryIndex, std::vector<IdType>& hits)
+    template <typename Callback>
+    void batchQuery(const std::vector<std::pair<AABB, BitMaskType>>& queries, Callback&& callback) const;
+    // Callback signature: void(IdType, IdType)
+    template <typename Callback>
+    void findAllCollisions(Callback&& callback) const;
+    template <typename Callback>
+    void findAllCollisions(const BroadPhaseTree<IdType>& other, Callback&& callback) const;
 
     // Raycast queries
     std::optional<RaycastInfo<IdType>> firstHitRaycast(Ray ray, BitMaskType maskBits = ~0ull) const;
     void piercingRaycast(Ray ray, std::set<RaycastInfo<IdType>>& hits, BitMaskType maskBits = ~0ull) const;
     std::optional<RaycastInfo<IdType>> firstHitRaycast(InfiniteRay ray, BitMaskType maskBits = ~0ull) const;
     void piercingRaycast(InfiniteRay ray, std::set<RaycastInfo<IdType>>& hits, BitMaskType maskBits = ~0ull) const;
+
+    // Reports every proxy whose box is hit by the ray, as callback(id, boxEntryTime), walking the grid cells in ray
+    // order. The callback returns the new max time of the ray: the walk stops at the first cell entered after it.
+    // A proxy overlapping several cells can be reported once per cell. Returns the final max time.
+    template <IsRay RayType, typename Callback>
+    float raycast(RayType ray,
+                  Callback&& callback,
+                  BitMaskType maskBits = ~0ull,
+                  float maxTime = std::numeric_limits<float>::max()) const;
 
     void serialize(std::ostream& out) const;
     static BroadPhaseTree deserialize(std::istream& in);
@@ -151,6 +164,11 @@ class BroadPhaseTree
   private:
     bool isValidHandle(BroadPhaseTreeHandle handle) const;
     size_t getBVHIndexForCell(GridCell cell);
+
+    // Walks the cells crossed by the segment in order, as onCell(cell, cellEntryPoint) -> whether to continue
+    template <typename OnCell>
+    void forEachCellOnSegment(Ray segment, OnCell&& onCell) const;
+    Ray toSegment(InfiniteRay ray) const;
 
     struct Proxy
     {
@@ -356,8 +374,9 @@ void BroadPhaseTree<IdType>::query(AABB queryBoundingBox,
 }
 
 template <typename IdType>
+template <typename Callback>
 void BroadPhaseTree<IdType>::batchQuery(const std::vector<std::pair<AABB, BitMaskType>>& queries,
-                                        const std::function<void(size_t, std::vector<IdType>&)>& callback) const
+                                        Callback&& callback) const
 {
     C2D_PARALLEL_FOR(0,
                      queries.size(),
@@ -371,7 +390,8 @@ void BroadPhaseTree<IdType>::batchQuery(const std::vector<std::pair<AABB, BitMas
 }
 
 template <typename IdType>
-void BroadPhaseTree<IdType>::findAllCollisions(const std::function<void(IdType, IdType)>& callback) const
+template <typename Callback>
+void BroadPhaseTree<IdType>::findAllCollisions(Callback&& callback) const
 {
     for (size_t i = 0; i < mBvhs.size(); i++)
     {
@@ -381,8 +401,8 @@ void BroadPhaseTree<IdType>::findAllCollisions(const std::function<void(IdType, 
 }
 
 template <typename IdType>
-void BroadPhaseTree<IdType>::findAllCollisions(const BroadPhaseTree<IdType>& other,
-                                               const std::function<void(IdType, IdType)>& callback) const
+template <typename Callback>
+void BroadPhaseTree<IdType>::findAllCollisions(const BroadPhaseTree<IdType>& other, Callback&& callback) const
 {
     for (size_t i = 0; i < mBvhs.size(); ++i)
     {
@@ -401,44 +421,42 @@ void BroadPhaseTree<IdType>::findAllCollisions(const BroadPhaseTree<IdType>& oth
 
 // Raycast queries
 template <typename IdType>
-std::optional<RaycastInfo<IdType>> BroadPhaseTree<IdType>::firstHitRaycast(Ray ray, BitMaskType maskBits) const
+template <typename OnCell>
+void BroadPhaseTree<IdType>::forEachCellOnSegment(Ray segment, OnCell&& onCell) const
 {
-    const auto direction = ray.end - ray.start;
+    const auto direction = segment.end - segment.start;
     const int32_t directionX = (direction.x > 0 ? mCellSize : -mCellSize);
     const int32_t directionY = (direction.y > 0 ? mCellSize : -mCellSize);
 
     const bool isParallelX = std::abs(direction.y) < 1e-6f;
     const bool isParallelY = std::abs(direction.x) < 1e-6f;
 
-    const GridCell lastCell = getCellFor(ray.end, mCellSize);
-    auto currentCell = getCellFor(ray.start, mCellSize);
-    auto currentPoint = ray.start;
+    const GridCell lastCell = getCellFor(segment.end, mCellSize);
+    auto currentCell = getCellFor(segment.start, mCellSize);
+    auto currentPoint = segment.start;
 
     while (currentCell.x * directionX <= lastCell.x * directionX &&
            currentCell.y * directionY <= lastCell.y * directionY)
     {
-        if (const auto regionIt = mRegions.find(currentCell); regionIt != mRegions.end())
-        {
-            const auto& bvh = mBvhs[regionIt->second].second;
-            const auto firstHit = bvh.firstHitRaycast(ray, maskBits);
-            if (firstHit)
-                return firstHit;
-        }
+        if (!onCell(currentCell, currentPoint))
+            return;
+
+        // The ray leaves the cell through its right/top edge when moving forward, through its left/bottom otherwise
+        const auto exitX = static_cast<float>(directionX > 0 ? currentCell.x + mCellSize : currentCell.x);
+        const auto exitY = static_cast<float>(directionY > 0 ? currentCell.y + mCellSize : currentCell.y);
 
         if (isParallelX)
         {
+            currentPoint.x = exitX;
             currentCell.x += directionX;
             continue;
         }
         if (isParallelY)
         {
+            currentPoint.y = exitY;
             currentCell.y += directionY;
             continue;
         }
-
-        // The ray leaves the cell through its right/top edge when moving forward, through its left/bottom otherwise
-        const auto exitX = static_cast<float>(directionX > 0 ? currentCell.x + mCellSize : currentCell.x);
-        const auto exitY = static_cast<float>(directionY > 0 ? currentCell.y + mCellSize : currentCell.y);
 
         // Fraction of the segment needed to reach the next vertical and horizontal grid lines
         const float timeX = (exitX - currentPoint.x) / direction.x;
@@ -457,72 +475,46 @@ std::optional<RaycastInfo<IdType>> BroadPhaseTree<IdType>::firstHitRaycast(Ray r
             currentCell.y += directionY;
         }
     }
+}
 
-    return std::nullopt;
+template <typename IdType>
+Ray BroadPhaseTree<IdType>::toSegment(InfiniteRay ray) const
+{
+    return Ray{ray.start, ray.start + ray.direction.normalize() * mCellSize * INFINITE_RAY_CELL_SPAN};
+}
+
+template <typename IdType>
+std::optional<RaycastInfo<IdType>> BroadPhaseTree<IdType>::firstHitRaycast(Ray ray, BitMaskType maskBits) const
+{
+    std::optional<RaycastInfo<IdType>> firstHit;
+    forEachCellOnSegment(ray,
+                         [&](GridCell cell, Vec2)
+                         {
+                             const auto regionIt = mRegions.find(cell);
+                             if (regionIt == mRegions.end())
+                                 return true;
+                             firstHit = mBvhs[regionIt->second].second.firstHitRaycast(ray, maskBits);
+                             return !firstHit.has_value();
+                         });
+    return firstHit;
 }
 
 template <typename IdType>
 std::optional<RaycastInfo<IdType>> BroadPhaseTree<IdType>::firstHitRaycast(InfiniteRay ray, BitMaskType maskBits) const
 {
-    return firstHitRaycast(Ray{ray.start, ray.start + ray.direction.normalize() * mCellSize * INFINITE_RAY_CELL_SPAN},
-                           maskBits);
+    return firstHitRaycast(toSegment(ray), maskBits);
 }
 
 template <typename IdType>
 void BroadPhaseTree<IdType>::piercingRaycast(Ray ray, std::set<RaycastInfo<IdType>>& hits, BitMaskType maskBits) const
 {
-    const auto direction = ray.end - ray.start;
-    const int32_t directionX = (direction.x > 0 ? mCellSize : -mCellSize);
-    const int32_t directionY = (direction.y > 0 ? mCellSize : -mCellSize);
-
-    const bool isParallelX = std::abs(direction.y) < 1e-6f;
-    const bool isParallelY = std::abs(direction.x) < 1e-6f;
-
-    const GridCell lastCell = getCellFor(ray.end, mCellSize);
-    auto currentCell = getCellFor(ray.start, mCellSize);
-    auto currentPoint = ray.start;
-
-    while (currentCell.x * directionX <= lastCell.x * directionX &&
-           currentCell.y * directionY <= lastCell.y * directionY)
-    {
-        if (const auto regionIt = mRegions.find(currentCell); regionIt != mRegions.end())
-        {
-            const auto& bvh = mBvhs[regionIt->second].second;
-            bvh.piercingRaycast(ray, hits, maskBits);
-        }
-
-        if (isParallelX)
-        {
-            currentCell.x += directionX;
-            continue;
-        }
-        if (isParallelY)
-        {
-            currentCell.y += directionY;
-            continue;
-        }
-
-        // The ray leaves the cell through its right/top edge when moving forward, through its left/bottom otherwise
-        const auto exitX = static_cast<float>(directionX > 0 ? currentCell.x + mCellSize : currentCell.x);
-        const auto exitY = static_cast<float>(directionY > 0 ? currentCell.y + mCellSize : currentCell.y);
-
-        // Fraction of the segment needed to reach the next vertical and horizontal grid lines
-        const float timeX = (exitX - currentPoint.x) / direction.x;
-        const float timeY = (exitY - currentPoint.y) / direction.y;
-
-        if (timeX < timeY)
-        {
-            currentPoint.x = exitX;
-            currentPoint.y += direction.y * timeX;
-            currentCell.x += directionX;
-        }
-        else
-        {
-            currentPoint.y = exitY;
-            currentPoint.x += direction.x * timeY;
-            currentCell.y += directionY;
-        }
-    }
+    forEachCellOnSegment(ray,
+                         [&](GridCell cell, Vec2)
+                         {
+                             if (const auto regionIt = mRegions.find(cell); regionIt != mRegions.end())
+                                 mBvhs[regionIt->second].second.piercingRaycast(ray, hits, maskBits);
+                             return true;
+                         });
 }
 
 template <typename IdType>
@@ -530,8 +522,37 @@ void BroadPhaseTree<IdType>::piercingRaycast(InfiniteRay ray,
                                              std::set<RaycastInfo<IdType>>& hits,
                                              BitMaskType maskBits) const
 {
-    piercingRaycast(
-        Ray{ray.start, ray.start + ray.direction.normalize() * mCellSize * INFINITE_RAY_CELL_SPAN}, hits, maskBits);
+    piercingRaycast(toSegment(ray), hits, maskBits);
+}
+
+template <typename IdType>
+template <IsRay RayType, typename Callback>
+float BroadPhaseTree<IdType>::raycast(RayType ray, Callback&& callback, BitMaskType maskBits, float maxTime) const
+{
+    Ray segment;
+    Vec2 direction;
+    if constexpr (std::is_same_v<RayType, Ray>)
+    {
+        segment = ray;
+        direction = ray.end - ray.start;
+    }
+    else
+    {
+        segment = toSegment(ray);
+        direction = ray.direction;
+    }
+    const float inverseLengthSqr = 1.0f / direction.lengthSqr();
+
+    forEachCellOnSegment(segment,
+                         [&](GridCell cell, Vec2 cellEntryPoint)
+                         {
+                             if ((cellEntryPoint - ray.start).dot(direction) * inverseLengthSqr > maxTime)
+                                 return false;
+                             if (const auto regionIt = mRegions.find(cell); regionIt != mRegions.end())
+                                 maxTime = mBvhs[regionIt->second].second.raycast(ray, callback, maskBits, maxTime);
+                             return true;
+                         });
+    return maxTime;
 }
 
 template <typename IdType>

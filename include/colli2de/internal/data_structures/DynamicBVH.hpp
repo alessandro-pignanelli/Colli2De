@@ -153,6 +153,15 @@ class DynamicBVH
     std::optional<RaycastInfo> firstHitRaycast(InfiniteRay ray, BitMaskType maskBits = ~0ull) const;
     void piercingRaycast(InfiniteRay ray, std::set<RaycastInfo>& hits, BitMaskType maskBits = ~0ull) const;
 
+    // Reports every proxy whose box is hit by the ray before maxTime, as callback(id, boxEntryTime). The callback
+    // returns the new max time of the ray, so a closest hit search can clip the ray and skip everything behind
+    // its best hit. Returns the final max time.
+    template <IsRay RayType, typename Callback>
+    float raycast(RayType ray,
+                  Callback&& callback,
+                  BitMaskType maskBits = ~0ull,
+                  float maxTime = std::numeric_limits<float>::max()) const;
+
     void serialize(std::ostream& out) const;
     static DynamicBVH deserialize(std::istream& in);
 
@@ -924,6 +933,26 @@ std::optional<typename DynamicBVH<IdType>::RaycastInfo> DynamicBVH<IdType>::firs
              });
 
     return firstHit;
+}
+
+template <typename IdType>
+template <IsRay RayType, typename Callback>
+float DynamicBVH<IdType>::raycast(RayType ray, Callback&& callback, BitMaskType maskBits, float maxTime) const
+{
+    const PrecomputedRay precomputedRay(ray);
+    traverse(maskBits,
+             [&](const BVHNode<IdType>& node)
+             {
+                 float entryTime;
+                 float exitTime;
+                 // Children are contained in this node, so they cannot be entered earlier than it
+                 if (!precomputedRay.intersects(node.mBoundingBox, entryTime, exitTime) || entryTime > maxTime)
+                     return false;
+                 if (node.isLeaf())
+                     maxTime = callback(node.mId, entryTime);
+                 return true;
+             });
+    return maxTime;
 }
 
 template <typename IdType>
