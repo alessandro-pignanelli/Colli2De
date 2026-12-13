@@ -10,7 +10,10 @@ namespace c2d
 namespace
 {
 constexpr float kEpsilon = 1e-6f;
-}
+// How close to the edge normal the contact direction must be for a rounded shape to rest on the edge
+constexpr float kEdgeAlignmentTolerance = 1e-3f;
+constexpr float kDepthTolerance = 1e-4f;
+} // namespace
 
 Manifold collide(const Circle& circleA, Transform transformA, const Circle& circleB, Transform transformB)
 {
@@ -531,10 +534,152 @@ Manifold collide(const Circle& circle, Transform transformA, const Polygon& poly
 }
 
 // --- Capsule vs Polygon ---
+struct WorldCapsule
+{
+    Vec2 start;
+    Vec2 end;
+    float radius;
+};
+
+static WorldCapsule toWorld(const Capsule& capsule, Transform transform)
+{
+    return {transform.apply(capsule.center1), transform.apply(capsule.center2), capsule.radius};
+}
+
+struct SegmentPolygonClosestPoints
+{
+    Vec2 onSegment{};
+    Vec2 onPolygon{};
+    float distanceSqr = std::numeric_limits<float>::max();
+
+    void keepIfCloser(Vec2 segmentPoint, Vec2 polygonPoint)
+    {
+        const float candidateSqr = (polygonPoint - segmentPoint).lengthSqr();
+        if (candidateSqr >= distanceSqr)
+            return;
+        distanceSqr = candidateSqr;
+        onSegment = segmentPoint;
+        onPolygon = polygonPoint;
+    }
+};
+
+// Closest points of a segment and a polygon that do not overlap: in 2D one of them is always a vertex
+static SegmentPolygonClosestPoints closestPoints(const WorldCapsule& capsule, const WorldPolygon& polygon)
+{
+    SegmentPolygonClosestPoints closest;
+    float edgeParam;
+    for (uint8_t i = 0; i < polygon.count; ++i)
+    {
+        const Vec2 v1 = polygon.vertices[i];
+        const Vec2 v2 = polygon.vertices[(i + 1) % polygon.count];
+        closest.keepIfCloser(capsule.start, edgeClosestPoint(v1, v2, capsule.start, edgeParam));
+        closest.keepIfCloser(capsule.end, edgeClosestPoint(v1, v2, capsule.end, edgeParam));
+        closest.keepIfCloser(edgeClosestPoint(capsule.start, capsule.end, v1, edgeParam), v1);
+    }
+    return closest;
+}
+
+static uint8_t mostAlignedEdge(const WorldPolygon& polygon, Vec2 direction)
+{
+    uint8_t bestEdge = 0;
+    for (uint8_t i = 1; i < polygon.count; ++i)
+    {
+        if (polygon.normals[i].dot(direction) > polygon.normals[bestEdge].dot(direction))
+            bestEdge = i;
+    }
+    return bestEdge;
+}
+
+// Range of the segment parameter whose points project inside the edge
+static std::pair<float, float> segmentRangeOverEdge(const WorldCapsule& capsule, Vec2 edgeStart, Vec2 edge)
+{
+    const float edgeLengthSqr = edge.lengthSqr();
+    const float startParam = (capsule.start - edgeStart).dot(edge) / edgeLengthSqr;
+    const float paramDelta = (capsule.end - edgeStart).dot(edge) / edgeLengthSqr - startParam;
+    if (std::abs(paramDelta) <= kEpsilon)
+        return startParam >= 0.0f && startParam <= 1.0f ? std::pair{0.0f, 1.0f} : std::pair{1.0f, 0.0f};
+
+    const float atEdgeStart = -startParam / paramDelta;
+    const float atEdgeEnd = (1.0f - startParam) / paramDelta;
+    return {std::max(0.0f, std::min(atEdgeStart, atEdgeEnd)), std::min(1.0f, std::max(atEdgeStart, atEdgeEnd))};
+}
+
+// Contacts of a rounded segment over a polygon edge: the ends of the part of the segment above the edge that are
+// within reach of the radius
+static uint8_t addEdgeContacts(const WorldCapsule& capsule,
+                               const std::pair<const WorldPolygon&, uint8_t> polygonEdge,
+                               Manifold& manifold)
+{
+    const auto& [polygon, edge] = polygonEdge;
+    const Vec2 edgeStart = polygon.vertices[edge];
+    const Vec2 edgeNormal = polygon.normals[edge];
+    const auto [low, high] =
+        segmentRangeOverEdge(capsule, edgeStart, polygon.vertices[(edge + 1) % polygon.count] - edgeStart);
+
+    uint8_t count = 0;
+    for (const float param : {low, high})
+    {
+        const Vec2 point = capsule.start + (capsule.end - capsule.start) * param;
+        const float distance = (point - edgeStart).dot(edgeNormal);
+        if (low > high || distance > capsule.radius || (count == 1 && high - low <= kEpsilon))
+            continue;
+        manifold.points[count].point = point - edgeNormal * ((capsule.radius + distance) * 0.5f);
+        manifold.points[count].separation = distance - capsule.radius;
+        ++count;
+    }
+    return count;
+}
+
+// Contact of a rounded segment whose core is outside the polygon but within reach of its radius
+static Manifold collideRoundedSegment(const WorldCapsule& capsule,
+                                      const WorldPolygon& polygon,
+                                      std::pair<Transform, Transform> transforms)
+{
+    Manifold manifold{};
+    const SegmentPolygonClosestPoints closest = closestPoints(capsule, polygon);
+    if (closest.distanceSqr > capsule.radius * capsule.radius)
+        return manifold;
+
+    const float distance = std::sqrt(closest.distanceSqr);
+    const Vec2 delta = closest.onPolygon - closest.onSegment;
+    manifold.normal =
+        distance > kEpsilon ? delta * (1.0f / distance) : (vertexAverage(polygon) - closest.onSegment).normalize();
+
+    // Resting on an edge gives up to two contacts, touching a vertex gives one. Near a vertex the edge contacts can
+    // miss the closest point: they are only kept if one of them is as deep
+    const uint8_t edge = mostAlignedEdge(polygon, -manifold.normal);
+    if (polygon.normals[edge].dot(-manifold.normal) >= 1.0f - kEdgeAlignmentTolerance)
+        manifold.pointCount = addEdgeContacts(capsule, {polygon, edge}, manifold);
+    const auto isAsDeep = [&](const ManifoldPoint& point)
+    { return point.separation <= distance - capsule.radius + kDepthTolerance; };
+    if (std::none_of(manifold.points, manifold.points + manifold.pointCount, isAsDeep))
+    {
+        manifold.points[0].point = (closest.onSegment + manifold.normal * capsule.radius + closest.onPolygon) * 0.5f;
+        manifold.points[0].separation = distance - capsule.radius;
+        manifold.pointCount = 1;
+    }
+
+    for (uint8_t i = 0; i < manifold.pointCount; ++i)
+        setManifoldPoint(manifold, i, manifold.points[i].point, transforms);
+    return manifold;
+}
+
 Manifold collide(const Capsule& capsule, Transform transformA, const Polygon& polygon, Transform transformB)
 {
-    return collide(
-        toWorld(capsuleCorePolygon(capsule), transformA), toWorld(polygon, transformB), {transformA, transformB});
+    const WorldPolygon worldPolygon = toWorld(polygon, transformB);
+    Manifold manifold =
+        collide(toWorld(capsuleCorePolygon(capsule), transformA), worldPolygon, {transformA, transformB});
+    if (manifold.isColliding())
+    {
+        // Every axis of the core moves by the radius
+        for (uint8_t i = 0; i < manifold.pointCount; ++i)
+            manifold.points[i].separation -= capsule.radius;
+        return manifold;
+    }
+
+    if (capsule.radius <= 0.0f)
+        return manifold;
+    return collideRoundedSegment(toWorld(capsule, transformA), worldPolygon, {transformA, transformB});
 }
 
 Manifold collide(const Polygon& polygon, Transform transformA, const Capsule& capsule, Transform transformB)
@@ -738,7 +883,12 @@ bool areColliding(const Circle& circle, Transform transformA, const Polygon& pol
 
 bool areColliding(const Capsule& capsule, Transform transformA, const Polygon& polygon, Transform transformB)
 {
-    return areColliding(toWorld(capsuleCorePolygon(capsule), transformA), toWorld(polygon, transformB));
+    const WorldPolygon worldPolygon = toWorld(polygon, transformB);
+    if (areColliding(toWorld(capsuleCorePolygon(capsule), transformA), worldPolygon))
+        return true;
+
+    const float radiusSqr = capsule.radius * capsule.radius;
+    return capsule.radius > 0.0f && closestPoints(toWorld(capsule, transformA), worldPolygon).distanceSqr <= radiusSqr;
 }
 
 bool areColliding(const Polygon& polygon, Transform transformA, const Capsule& capsule, Transform transformB)

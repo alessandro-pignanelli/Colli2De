@@ -444,18 +444,89 @@ TEST_CASE("Capsule vs Polygon collision", "[collision][capsule][polygon]")
         CHECK(m.pointCount == 0);
     }
 
+    SECTION("Rounded end just out of reach")
+    {
+        Capsule cap{Vec2{0.0f, 1.6f}, Vec2{0.0f, 2.6f}, 0.5f};
+        Manifold manifold = collideSymmetric(poly, t, cap, t);
+        CHECK(manifold.pointCount == 0);
+    }
+
     SECTION("Tangent on top")
     {
         Capsule cap{Vec2{0.0f, 1.5f}, Vec2{0.0f, 2.5f}, 0.5f};
         Manifold manifold = collideSymmetric(poly, t, cap, t);
-        CHECK(manifold.pointCount == 0);
+        REQUIRE(manifold.pointCount == 1);
+        CHECK(manifold.normal.x == Approx(0.0f).margin(0.001f));
+        CHECK(manifold.normal.y == Approx(1.0f).margin(0.001f));
+        CHECK(manifold.points[0].point.x == Approx(0.0f).margin(0.001f));
+        CHECK(manifold.points[0].point.y == Approx(1.0f).margin(0.001f));
+        CHECK(manifold.points[0].separation == Approx(0.0f).margin(0.001f));
     }
 
     SECTION("Tangent on right")
     {
         Capsule cap{Vec2{1.5f, 0.0f}, Vec2{2.5f, 0.0f}, 0.5f};
         Manifold manifold = collideSymmetric(poly, t, cap, t);
-        CHECK(manifold.pointCount == 0);
+        REQUIRE(manifold.pointCount == 1);
+        CHECK(manifold.normal.x == Approx(1.0f).margin(0.001f));
+        CHECK(manifold.normal.y == Approx(0.0f).margin(0.001f));
+        CHECK(manifold.points[0].separation == Approx(0.0f).margin(0.001f));
+    }
+
+    SECTION("Rounded end within reach")
+    {
+        Capsule cap{Vec2{0.0f, 1.3f}, Vec2{0.0f, 2.3f}, 0.5f};
+        Manifold manifold = collideSymmetric(poly, t, cap, t);
+        REQUIRE(manifold.pointCount == 1);
+        CHECK(manifold.normal.y == Approx(1.0f).margin(0.001f));
+        CHECK(manifold.points[0].point.x == Approx(0.0f).margin(0.001f));
+        CHECK(manifold.points[0].point.y == Approx(0.9f).margin(0.001f));
+        CHECK(manifold.points[0].separation == Approx(-0.2f).margin(0.001f));
+    }
+
+    SECTION("Lying on top")
+    {
+        Capsule cap{Vec2{-0.5f, 1.3f}, Vec2{0.5f, 1.3f}, 0.5f};
+        Manifold manifold = collideSymmetric(poly, t, cap, t);
+        REQUIRE(manifold.pointCount == 2);
+        CHECK(manifold.normal.x == Approx(0.0f).margin(0.001f));
+        CHECK(manifold.normal.y == Approx(1.0f).margin(0.001f));
+        CHECK(manifold.points[0].point.x == Approx(-0.5f).margin(0.001f));
+        CHECK(manifold.points[1].point.x == Approx(0.5f).margin(0.001f));
+        for (const auto& point : manifold.points)
+        {
+            CHECK(point.point.y == Approx(0.9f).margin(0.001f));
+            CHECK(point.separation == Approx(-0.2f).margin(0.001f));
+        }
+    }
+
+    SECTION("Lying on top, longer than the edge")
+    {
+        Capsule cap{Vec2{-3.0f, 1.3f}, Vec2{3.0f, 1.3f}, 0.5f};
+        Manifold manifold = collideSymmetric(poly, t, cap, t);
+        REQUIRE(manifold.pointCount == 2);
+        CHECK(manifold.points[0].point.x == Approx(-1.0f).margin(0.001f));
+        CHECK(manifold.points[1].point.x == Approx(1.0f).margin(0.001f));
+    }
+
+    SECTION("Tilted over the top with one end within reach")
+    {
+        Capsule cap{Vec2{-0.5f, 1.3f}, Vec2{0.5f, 2.3f}, 0.5f};
+        Manifold manifold = collideSymmetric(poly, t, cap, t);
+        REQUIRE(manifold.pointCount == 1);
+        CHECK(manifold.normal.y == Approx(1.0f).margin(0.001f));
+        CHECK(manifold.points[0].point.x == Approx(-0.5f).margin(0.001f));
+        CHECK(manifold.points[0].separation == Approx(-0.2f).margin(0.001f));
+    }
+
+    SECTION("Near a corner")
+    {
+        Capsule cap{Vec2{1.3f, 1.3f}, Vec2{1.3f, 3.0f}, 0.5f};
+        Manifold manifold = collideSymmetric(poly, t, cap, t);
+        REQUIRE(manifold.pointCount == 1);
+        CHECK(manifold.normal.x == Approx(std::sqrt(0.5f)).margin(0.001f));
+        CHECK(manifold.normal.y == Approx(std::sqrt(0.5f)).margin(0.001f));
+        CHECK(manifold.points[0].separation == Approx(std::sqrt(0.18f) - 0.5f).margin(0.001f));
     }
 
     SECTION("Intersecting")
@@ -463,8 +534,9 @@ TEST_CASE("Capsule vs Polygon collision", "[collision][capsule][polygon]")
         Capsule cap{Vec2{0.0f, -1.0f}, Vec2{0.0f, 1.0f}, 0.5f};
         Manifold manifold = collideSymmetric(poly, t, cap, t);
         REQUIRE(manifold.pointCount == 2);
-        CHECK(manifold.points[0].separation <= Approx(0.0f).margin(0.01f));
-        CHECK(manifold.points[1].separation <= Approx(0.0f).margin(0.01f));
+        // The core is one unit deep from the sides, and the radius adds to it
+        CHECK(manifold.points[0].separation == Approx(-1.5f).margin(0.001f));
+        CHECK(manifold.points[1].separation == Approx(-1.5f).margin(0.001f));
     }
 
     SECTION("Rotated")
