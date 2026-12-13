@@ -412,3 +412,43 @@ TEST_CASE("DynamicBVH | range view", "[DynamicBVH][RangeView]")
     }
     CHECK(ids.empty());
 }
+
+TEST_CASE("DynamicBVH | parent links stay consistent when the node pool grows", "[DynamicBVH][Creation]")
+{
+    DynamicBVH<uint32_t> bvh;
+    std::vector<NodeIndex> proxies;
+    for (uint32_t step = 0; step < 3000; ++step)
+    {
+        // Removing a proxy every third step changes which kind of node is the last one taken from the pool
+        if (step % 3 == 2 && !proxies.empty())
+        {
+            bvh.removeProxy(proxies[(step * 7) % proxies.size()]);
+            proxies.erase(proxies.begin() + (step * 7) % proxies.size());
+        }
+        else
+        {
+            const float x = static_cast<float>((step * 37) % 101);
+            const float y = static_cast<float>((step * 53) % 97);
+            proxies.push_back(bvh.addProxy(step, {{x, y}, {x + 1.5f, y + 1.5f}}));
+        }
+
+        std::vector<NodeIndex> stack{bvh.getRootIndex()};
+        size_t leafCount = 0;
+        while (!stack.empty())
+        {
+            const NodeIndex index = stack.back();
+            stack.pop_back();
+            const auto& node = bvh.getNode(index);
+            if (node.isLeaf())
+            {
+                ++leafCount;
+                continue;
+            }
+            REQUIRE(bvh.getNode(node.mChild1Index).mParentIndex == index);
+            REQUIRE(bvh.getNode(node.mChild2Index).mParentIndex == index);
+            stack.push_back(node.mChild1Index);
+            stack.push_back(node.mChild2Index);
+        }
+        REQUIRE(leafCount == proxies.size());
+    }
+}

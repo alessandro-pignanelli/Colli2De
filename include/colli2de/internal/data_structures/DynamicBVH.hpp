@@ -341,10 +341,11 @@ void DynamicBVH<IdType>::doubleCapacity()
     const size_t currentCapacity = capacity();
     C2D_DEBUG_ASSERT(mNodeCount == static_cast<uint32_t>(currentCapacity));
 
-    const size_t newCapacity = currentCapacity <= 4096 ? currentCapacity << 1 : currentCapacity << 1;
+    const size_t newCapacity = currentCapacity << 1;
     mNodes.resize(newCapacity);
 
-    for (NodeIndex i = currentCapacity - 1; i < static_cast<int32_t>(newCapacity) - 1; ++i)
+    // Chain the new nodes only: all the current ones are in use
+    for (NodeIndex i = static_cast<NodeIndex>(currentCapacity); i < static_cast<NodeIndex>(newCapacity) - 1; ++i)
         mNodes[i].mParentIndex = i + 1;
     mNodes[newCapacity - 1].mParentIndex = INVALID_NODE_INDEX;
 
