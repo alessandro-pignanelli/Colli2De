@@ -413,6 +413,37 @@ TEST_CASE("DynamicBVH | range view", "[DynamicBVH][RangeView]")
     CHECK(ids.empty());
 }
 
+TEST_CASE("DynamicBVH | data and leaves view list exactly the live proxies after removals", "[DynamicBVH][Data]")
+{
+    DynamicBVH<uint32_t> bvh;
+    std::vector<NodeIndex> handles;
+    for (uint32_t id = 0; id < 40; ++id)
+        handles.push_back(bvh.addProxy(id, {Vec2{float(id), 0.0f}, Vec2{float(id + 1), 1.0f}}));
+
+    // Freeing the early nodes moves live ones past the node count and leaves free nodes before it
+    std::multiset<uint32_t> expectedIds;
+    for (uint32_t id = 0; id < 40; ++id)
+    {
+        if (id < 30)
+            bvh.removeProxy(handles[id]);
+        else
+            expectedIds.insert(id);
+    }
+
+    std::multiset<uint32_t> dataIds;
+    for (const auto& [id, aabb] : bvh.data())
+    {
+        dataIds.insert(id);
+        CHECK(aabb.min.x == Approx(float(id)));
+    }
+    CHECK(dataIds == expectedIds);
+
+    std::multiset<uint32_t> viewIds;
+    for (auto&& [id, aabb] : bvh.leavesView())
+        viewIds.insert(id);
+    CHECK(viewIds == expectedIds);
+}
+
 TEST_CASE("DynamicBVH | parent links stay consistent when the node pool grows", "[DynamicBVH][Creation]")
 {
     DynamicBVH<uint32_t> bvh;

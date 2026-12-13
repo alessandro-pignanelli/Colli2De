@@ -879,11 +879,11 @@ std::vector<std::pair<IdType, AABB>> DynamicBVH<IdType>::data() const
     if (mRootIndex == INVALID_NODE_INDEX)
         return {};
 
+    // Live nodes can sit anywhere in the pool once nodes are freed and reused
     std::vector<std::pair<IdType, AABB>> result;
-
-    for (uint32_t i = 0; i < mNodeCount; ++i)
+    result.reserve(mProxyCount);
+    for (const auto& node : mNodes)
     {
-        const auto& node = mNodes[i];
         if (node.isLeaf())
             result.emplace_back(node.mId, node.mBoundingBox);
     }
