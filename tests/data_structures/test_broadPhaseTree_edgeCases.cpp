@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
 #include <set>
+#include <sstream>
 #include <vector>
 
 using namespace c2d;
@@ -173,4 +174,45 @@ TEST_CASE("BroadPhaseTree | exact first hit raycast matches a single BVH", "[Bro
         if (gridHit)
             CHECK(gridHit->entryTime == bvhHit->entryTime);
     }
+}
+
+TEST_CASE("BroadPhaseTree | infinite rays reach proxies any number of cells away", "[BroadPhaseTree][Raycast]")
+{
+    BroadPhaseTree<uint32_t> tree(4);
+    tree.addProxy(1, {Vec2{1000.0f, -1.0f}, Vec2{1002.0f, 1.0f}});
+    tree.addProxy(2, {Vec2{-3000.0f, 2000.0f}, Vec2{-2998.0f, 2002.0f}});
+    const InfiniteRay toFirst{Vec2{0.0f, 0.0f}, Vec2{1.0f, 0.0f}};
+    const InfiniteRay toSecond{Vec2{0.0f, 0.0f}, Vec2{-1.5f, 1.0f}};
+
+    const auto firstHit = tree.firstHitRaycast(toFirst);
+    REQUIRE(firstHit.has_value());
+    CHECK(firstHit->id == 1);
+    CHECK(firstHit->entryTime == Approx(1000.0f));
+
+    std::set<RaycastInfo<uint32_t>> hits;
+    tree.piercingRaycast(toSecond, hits);
+    REQUIRE(hits.size() == 1);
+    CHECK(hits.begin()->id == 2);
+
+    size_t callbackHits = 0;
+    tree.raycast(toFirst,
+                 [&](uint32_t, float)
+                 {
+                     ++callbackHits;
+                     return std::numeric_limits<float>::max();
+                 });
+    CHECK(callbackHits == 1);
+
+    // Rays that miss the occupied cells find nothing
+    CHECK_FALSE(tree.firstHitRaycast(InfiniteRay{Vec2{0.0f, 0.0f}, Vec2{0.0f, -1.0f}}).has_value());
+
+    std::stringstream stream;
+    tree.serialize(stream);
+    const auto restored = BroadPhaseTree<uint32_t>::deserialize(stream);
+    const auto restoredHit = restored.firstHitRaycast(toFirst);
+    REQUIRE(restoredHit.has_value());
+    CHECK(restoredHit->id == 1);
+
+    tree.clear();
+    CHECK_FALSE(tree.firstHitRaycast(toFirst).has_value());
 }

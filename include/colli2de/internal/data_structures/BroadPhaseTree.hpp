@@ -20,7 +20,6 @@ template <typename IdType>
 using RaycastInfo = typename DynamicBVH<IdType>::RaycastInfo;
 using BroadPhaseTreeHandle = std::size_t;
 
-constexpr int32_t INFINITE_RAY_CELL_SPAN = 50;
 
 struct GridCell
 {
@@ -256,14 +255,19 @@ class BroadPhaseTree
     // Walks the cells crossed by the segment in order, as onCell(cell, cellEntryPoint) -> whether to continue
     template <typename OnCell>
     void forEachCellOnSegment(Ray segment, OnCell&& onCell) const;
-    Ray toSegment(InfiniteRay ray) const;
-    // The segment whose cells to walk, and the direction the hit times of the ray are measured along
+    // The part of the ray over the cells that have held proxies, the only ones worth walking, if it crosses them
     template <IsRay RayType>
-    std::pair<Ray, Vec2> segmentAndDirection(RayType ray) const;
+    std::optional<Ray> walkedSegment(RayType ray) const;
+    // The direction the hit times of a ray are measured along
+    template <IsRay RayType>
+    static Vec2 directionOf(RayType ray);
+    void extendOccupiedCells(GridCell cell);
     template <IsRay RayType>
     std::optional<RaycastInfo<IdType>> firstHitRaycastImpl(RayType ray,
                                                            BitMaskType maskBits,
                                                            FirstHitPrecision precision) const;
+    template <IsRay RayType>
+    void piercingRaycastImpl(RayType ray, std::set<RaycastInfo<IdType>>& hits, BitMaskType maskBits) const;
 
     struct Proxy
     {
@@ -295,6 +299,9 @@ class BroadPhaseTree
     std::vector<std::pair<GridCell, DynamicBVH<IdType>>> mBvhs; // Each grid cell has its own BVH
     tsl::robin_map<GridCell, size_t, GridCellHash> mRegions;    // Maps grid cells to their BVH index
     std::vector<size_t> mBvhFreeList;                           // For fast recycling of BVH indices
+    // Bounds of the cells that have held proxies since the grid was cleared, empty while min is past max
+    GridCell mMinOccupiedCell{std::numeric_limits<int32_t>::max(), std::numeric_limits<int32_t>::max()};
+    GridCell mMaxOccupiedCell{std::numeric_limits<int32_t>::min(), std::numeric_limits<int32_t>::min()};
 };
 
 template <typename IdType>
@@ -576,19 +583,40 @@ void BroadPhaseTree<IdType>::forEachCellOnSegment(Ray segment, OnCell&& onCell) 
 }
 
 template <typename IdType>
-Ray BroadPhaseTree<IdType>::toSegment(InfiniteRay ray) const
+template <IsRay RayType>
+Vec2 BroadPhaseTree<IdType>::directionOf(RayType ray)
 {
-    return Ray{ray.start, ray.start + ray.direction.normalize() * mCellSize * INFINITE_RAY_CELL_SPAN};
+    if constexpr (std::is_same_v<RayType, Ray>)
+        return ray.end - ray.start;
+    else
+        return ray.direction;
 }
 
 template <typename IdType>
 template <IsRay RayType>
-std::pair<Ray, Vec2> BroadPhaseTree<IdType>::segmentAndDirection(RayType ray) const
+std::optional<Ray> BroadPhaseTree<IdType>::walkedSegment(RayType ray) const
 {
-    if constexpr (std::is_same_v<RayType, Ray>)
-        return {ray, ray.end - ray.start};
-    else
-        return {toSegment(ray), ray.direction};
+    if (mMinOccupiedCell.x > mMaxOccupiedCell.x)
+        return std::nullopt;
+
+    const auto cellSize = static_cast<float>(mCellSize);
+    const AABB occupied{Vec2{static_cast<float>(mMinOccupiedCell.x), static_cast<float>(mMinOccupiedCell.y)},
+                        Vec2{static_cast<float>(mMaxOccupiedCell.x) + cellSize,
+                             static_cast<float>(mMaxOccupiedCell.y) + cellSize}};
+    float entryTime;
+    float exitTime;
+    if (!PrecomputedRay(ray).intersects(occupied, entryTime, exitTime))
+        return std::nullopt;
+
+    const Vec2 direction = directionOf(ray);
+    return Ray{ray.start + direction * entryTime, ray.start + direction * exitTime};
+}
+
+template <typename IdType>
+void BroadPhaseTree<IdType>::extendOccupiedCells(GridCell cell)
+{
+    mMinOccupiedCell = {std::min(mMinOccupiedCell.x, cell.x), std::min(mMinOccupiedCell.y, cell.y)};
+    mMaxOccupiedCell = {std::max(mMaxOccupiedCell.x, cell.x), std::max(mMaxOccupiedCell.y, cell.y)};
 }
 
 template <typename IdType>
@@ -597,11 +625,14 @@ std::optional<RaycastInfo<IdType>> BroadPhaseTree<IdType>::firstHitRaycastImpl(R
                                                                                BitMaskType maskBits,
                                                                                FirstHitPrecision precision) const
 {
-    const auto [segment, direction] = segmentAndDirection(ray);
-    const float inverseLengthSqr = 1.0f / direction.lengthSqr();
-
     std::optional<RaycastInfo<IdType>> firstHit;
-    forEachCellOnSegment(segment,
+    const auto segment = walkedSegment(ray);
+    if (!segment)
+        return firstHit;
+
+    const Vec2 direction = directionOf(ray);
+    const float inverseLengthSqr = 1.0f / direction.lengthSqr();
+    forEachCellOnSegment(*segment,
                          [&](GridCell cell, Vec2 cellEntryPoint)
                          {
                              // Boxes first hit in this cell or later ones are hit after the cell entry
@@ -639,9 +670,16 @@ std::optional<RaycastInfo<IdType>> BroadPhaseTree<IdType>::firstHitRaycast(Infin
 }
 
 template <typename IdType>
-void BroadPhaseTree<IdType>::piercingRaycast(Ray ray, std::set<RaycastInfo<IdType>>& hits, BitMaskType maskBits) const
+template <IsRay RayType>
+void BroadPhaseTree<IdType>::piercingRaycastImpl(RayType ray,
+                                                 std::set<RaycastInfo<IdType>>& hits,
+                                                 BitMaskType maskBits) const
 {
-    forEachCellOnSegment(ray,
+    const auto segment = walkedSegment(ray);
+    if (!segment)
+        return;
+
+    forEachCellOnSegment(*segment,
                          [&](GridCell cell, Vec2)
                          {
                              if (const auto regionIt = mRegions.find(cell); regionIt != mRegions.end())
@@ -651,21 +689,30 @@ void BroadPhaseTree<IdType>::piercingRaycast(Ray ray, std::set<RaycastInfo<IdTyp
 }
 
 template <typename IdType>
+void BroadPhaseTree<IdType>::piercingRaycast(Ray ray, std::set<RaycastInfo<IdType>>& hits, BitMaskType maskBits) const
+{
+    piercingRaycastImpl(ray, hits, maskBits);
+}
+
+template <typename IdType>
 void BroadPhaseTree<IdType>::piercingRaycast(InfiniteRay ray,
                                              std::set<RaycastInfo<IdType>>& hits,
                                              BitMaskType maskBits) const
 {
-    piercingRaycast(toSegment(ray), hits, maskBits);
+    piercingRaycastImpl(ray, hits, maskBits);
 }
 
 template <typename IdType>
 template <IsRay RayType, typename Callback>
 float BroadPhaseTree<IdType>::raycast(RayType ray, Callback&& callback, BitMaskType maskBits, float maxTime) const
 {
-    const auto [segment, direction] = segmentAndDirection(ray);
-    const float inverseLengthSqr = 1.0f / direction.lengthSqr();
+    const auto segment = walkedSegment(ray);
+    if (!segment)
+        return maxTime;
 
-    forEachCellOnSegment(segment,
+    const Vec2 direction = directionOf(ray);
+    const float inverseLengthSqr = 1.0f / direction.lengthSqr();
+    forEachCellOnSegment(*segment,
                          [&](GridCell cell, Vec2 cellEntryPoint)
                          {
                              if ((cellEntryPoint - ray.start).dot(direction) * inverseLengthSqr > maxTime)
@@ -757,6 +804,7 @@ BroadPhaseTree<IdType> BroadPhaseTree<IdType>::deserialize(std::istream& in)
         reader(bvhIndex);
 
         tree.mRegions.emplace(cell, bvhIndex);
+        tree.extendOccupiedCells(cell);
     }
 
     // Read BVHs
@@ -813,6 +861,8 @@ void BroadPhaseTree<IdType>::serialize(Archive& archive)
     std::map<GridCell, size_t> orderedRegions(mRegions.begin(), mRegions.end());
     archive(orderedRegions);
     mRegions = decltype(mRegions)(orderedRegions.begin(), orderedRegions.end());
+    for (const auto& [cell, bvhIndex] : orderedRegions)
+        extendOccupiedCells(cell);
     archive(mBvhs);
     archive(mBvhFreeList);
 }
@@ -911,6 +961,7 @@ size_t BroadPhaseTree<IdType>::getBVHIndexForCell(GridCell cell)
         mBvhFreeList.pop_back();
         mRegions.emplace(cell, bvhIndex);
         mBvhs[bvhIndex].first = cell;
+        extendOccupiedCells(cell);
         return bvhIndex;
     }
     else
@@ -918,6 +969,7 @@ size_t BroadPhaseTree<IdType>::getBVHIndexForCell(GridCell cell)
         size_t newBvhIndex = mBvhs.size();
         mBvhs.emplace_back(cell, DynamicBVH<IdType>());
         mRegions.emplace(cell, newBvhIndex);
+        extendOccupiedCells(cell);
         return newBvhIndex;
     }
 }
@@ -931,6 +983,8 @@ void BroadPhaseTree<IdType>::clear()
     mRegions.clear();
     mBvhs.clear();
     mBvhFreeList.clear();
+    mMinOccupiedCell = {std::numeric_limits<int32_t>::max(), std::numeric_limits<int32_t>::max()};
+    mMaxOccupiedCell = {std::numeric_limits<int32_t>::min(), std::numeric_limits<int32_t>::min()};
 }
 
 template <typename IdType>
