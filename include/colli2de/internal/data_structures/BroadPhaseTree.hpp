@@ -179,9 +179,17 @@ template <typename IdType>
 class BroadPhaseTree
 {
   public:
-    BroadPhaseTree(int32_t cellSize = 120) : mCellSize(cellSize)
+    // The cell BVHs grow the box of each proxy by the fat margin: moves within it leave the BVHs untouched, at the
+    // cost of looser queries
+    BroadPhaseTree(int32_t cellSize = 120, float fatAABBMargin = 0.0f)
+        : mCellSize(cellSize), mFatAABBMargin(fatAABBMargin)
     {
         mProxies.reserve(32);
+    }
+
+    float getFatAABBMargin() const
+    {
+        return mFatAABBMargin;
     }
 
     // Add a new proxy, returns handle for later moves/removal
@@ -262,6 +270,9 @@ class BroadPhaseTree
     template <IsRay RayType>
     static Vec2 directionOf(RayType ray);
     void extendOccupiedCells(GridCell cell);
+    // The margin is not part of the serialized grid, to keep its format: every cell BVH stores it. A grid that never
+    // held a proxy has no BVH and gets the default margin back
+    void restoreFatAABBMargin();
     template <IsRay RayType>
     std::optional<RaycastInfo<IdType>> firstHitRaycastImpl(RayType ray,
                                                            BitMaskType maskBits,
@@ -294,6 +305,7 @@ class BroadPhaseTree
     };
 
     int32_t mCellSize;                                          // Size of each grid cell for spatial partitioning
+    float mFatAABBMargin;                                       // Fat margin of every cell BVH
     std::vector<Proxy> mProxies;                                // Indexed by BroadPhaseTreeHandle
     std::vector<BroadPhaseTreeHandle> mProxiesFreeList;         // For fast recycling
     std::vector<std::pair<GridCell, DynamicBVH<IdType>>> mBvhs; // Each grid cell has its own BVH
@@ -613,6 +625,13 @@ std::optional<Ray> BroadPhaseTree<IdType>::walkedSegment(RayType ray) const
 }
 
 template <typename IdType>
+void BroadPhaseTree<IdType>::restoreFatAABBMargin()
+{
+    if (!mBvhs.empty())
+        mFatAABBMargin = mBvhs.front().second.getFatAABBMargin();
+}
+
+template <typename IdType>
 void BroadPhaseTree<IdType>::extendOccupiedCells(GridCell cell)
 {
     mMinOccupiedCell = {std::min(mMinOccupiedCell.x, cell.x), std::min(mMinOccupiedCell.y, cell.y)};
@@ -821,6 +840,7 @@ BroadPhaseTree<IdType> BroadPhaseTree<IdType>::deserialize(std::istream& in)
         DynamicBVH<IdType> bvh = DynamicBVH<IdType>::deserialize(in);
         tree.mBvhs.emplace_back(cell, std::move(bvh));
     }
+    tree.restoreFatAABBMargin();
 
     // Read proxies free list
     size_t proxiesFreeListSize;
@@ -864,6 +884,7 @@ void BroadPhaseTree<IdType>::serialize(Archive& archive)
     for (const auto& [cell, bvhIndex] : orderedRegions)
         extendOccupiedCells(cell);
     archive(mBvhs);
+    restoreFatAABBMargin();
     archive(mBvhFreeList);
 }
 #endif
@@ -967,7 +988,7 @@ size_t BroadPhaseTree<IdType>::getBVHIndexForCell(GridCell cell)
     else
     {
         size_t newBvhIndex = mBvhs.size();
-        mBvhs.emplace_back(cell, DynamicBVH<IdType>());
+        mBvhs.emplace_back(cell, DynamicBVH<IdType>(mFatAABBMargin));
         mRegions.emplace(cell, newBvhIndex);
         extendOccupiedCells(cell);
         return newBvhIndex;

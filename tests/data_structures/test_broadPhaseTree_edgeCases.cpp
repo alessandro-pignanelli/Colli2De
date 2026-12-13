@@ -216,3 +216,27 @@ TEST_CASE("BroadPhaseTree | infinite rays reach proxies any number of cells away
     tree.clear();
     CHECK_FALSE(tree.firstHitRaycast(toFirst).has_value());
 }
+
+TEST_CASE("BroadPhaseTree | cell BVHs use the fat margin of the grid", "[BroadPhaseTree][Margin]")
+{
+    BroadPhaseTree<uint32_t> tree(10, 0.5f);
+    CHECK(tree.getFatAABBMargin() == 0.5f);
+    const auto handle = tree.addProxy(1, {Vec2{2.0f, 2.0f}, Vec2{3.0f, 3.0f}});
+
+    // The fat box reaches half a unit around the proxy
+    std::vector<uint32_t> hits;
+    tree.query({Vec2{3.3f, 3.3f}, Vec2{3.4f, 3.4f}}, hits);
+    CHECK(hits == std::vector<uint32_t>{1});
+
+    // Moving within the fat box keeps it where it is
+    tree.moveProxy(handle, {Vec2{2.2f, 2.2f}, Vec2{3.2f, 3.2f}});
+    hits.clear();
+    tree.query({Vec2{1.6f, 1.6f}, Vec2{1.7f, 1.7f}}, hits);
+    CHECK(hits == std::vector<uint32_t>{1});
+
+    std::stringstream stream;
+    tree.serialize(stream);
+    CHECK(BroadPhaseTree<uint32_t>::deserialize(stream).getFatAABBMargin() == 0.5f);
+
+    CHECK(BroadPhaseTree<uint32_t>(10).getFatAABBMargin() == 0.0f);
+}
