@@ -1,8 +1,8 @@
 #include <colli2de/internal/collision/Collision.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <vector>
 
 namespace c2d
 {
@@ -245,170 +245,256 @@ Manifold collide(const Segment& segment, Transform transformA, const Capsule& ca
     return manifold;
 }
 
-// Helper for polygon SAT projection
-static std::pair<float, float> projectPolygon(Polygon polygon, Transform transform, Vec2 axis)
+// Polygon with its vertices and normals already transformed to world space, so the SAT tests and the clipping
+// do not transform the same vertex over and over
+struct WorldPolygon
 {
-    const Vec2 first = transform.apply(polygon.vertices[0]);
-    float outMin = axis.dot(first);
+    std::array<Vec2, MAX_POLYGON_VERTICES> vertices;
+    std::array<Vec2, MAX_POLYGON_VERTICES> normals;
+    uint8_t count;
+};
+
+static WorldPolygon toWorld(const Polygon& polygon, Transform transform)
+{
+    WorldPolygon world;
+    world.count = polygon.count;
+    for (uint8_t i = 0; i < polygon.count; ++i)
+    {
+        world.vertices[i] = transform.apply(polygon.vertices[i]);
+        world.normals[i] = transform.rotation.apply(polygon.normals[i]);
+    }
+    return world;
+}
+
+// A capsule is treated as a two sided polygon made of its core segment
+static Polygon capsuleCorePolygon(const Capsule& capsule)
+{
+    const Vec2 axis = (capsule.center2 - capsule.center1).normalize();
+    const Vec2 normal = Vec2{-axis.y, axis.x};
+
+    Polygon capsulePoly{};
+    capsulePoly.vertices[0] = capsule.center1;
+    capsulePoly.vertices[1] = capsule.center2;
+    capsulePoly.normals[0] = normal;
+    capsulePoly.normals[1] = -normal;
+    capsulePoly.count = 2;
+    return capsulePoly;
+}
+
+static std::pair<float, float> projectPolygon(const WorldPolygon& polygon, Vec2 axis)
+{
+    float outMin = axis.dot(polygon.vertices[0]);
     float outMax = outMin;
     for (uint8_t i = 1; i < polygon.count; ++i)
     {
-        const float proj = axis.dot(transform.apply(polygon.vertices[i]));
+        const float proj = axis.dot(polygon.vertices[i]);
         outMin = std::min(outMin, proj);
         outMax = std::max(outMax, proj);
     }
     return {outMin, outMax};
 }
 
-static std::vector<Vec2> transformVertices(Polygon polygon, Transform transform)
+static Vec2 vertexAverage(const WorldPolygon& polygon)
 {
-    std::vector<Vec2> verts;
-    verts.reserve(polygon.count);
-    for (uint8_t i = 0; i < polygon.count; ++i)
-    {
-        verts.push_back(transform.apply(polygon.vertices[i]));
-    }
-    return verts;
+    Vec2 average = polygon.vertices[0];
+    for (uint8_t i = 1; i < polygon.count; ++i)
+        average += polygon.vertices[i];
+    return average / static_cast<float>(polygon.count);
 }
 
-static std::vector<Vec2> clipWithPlane(const std::vector<Vec2>& input, Vec2 point, Vec2 normal)
+// Clipping a convex polygon by a plane adds at most one vertex, so the clipped polygon has at most twice the
+// maximum vertex count: the extra room absorbs slightly non convex inputs caused by rounding
+struct ClipPolygon
 {
-    std::vector<Vec2> output;
-    if (input.empty())
-        return output;
+    std::array<Vec2, 4 * MAX_POLYGON_VERTICES> vertices;
+    size_t count = 0;
 
-    Vec2 prev = input.back();
-    const float prevDist = normal.dot(prev - point);
-    float previousDistance = prevDist;
-    for (const Vec2& curr : input)
+    void push(Vec2 vertex)
     {
+        if (count < vertices.size())
+            vertices[count++] = vertex;
+    }
+};
+
+static void clipWithPlane(const ClipPolygon& input, Vec2 point, Vec2 normal, ClipPolygon& output)
+{
+    output.count = 0;
+    if (input.count == 0)
+        return;
+
+    Vec2 prev = input.vertices[input.count - 1];
+    float previousDistance = normal.dot(prev - point);
+    for (size_t i = 0; i < input.count; ++i)
+    {
+        const Vec2 curr = input.vertices[i];
         const float currentDistance = normal.dot(curr - point);
-        if (currentDistance <= 0.0f)
-        {
-            if (previousDistance > 0.0f)
-            {
-                const float interpolationFactor = previousDistance / (previousDistance - currentDistance);
-                const Vec2 intersect = prev + (curr - prev) * interpolationFactor;
-                output.push_back(intersect);
-            }
-            output.push_back(curr);
-        }
-        else if (previousDistance <= 0.0f)
+        const bool isCurrentInside = currentDistance <= 0.0f;
+        const bool isPreviousInside = previousDistance <= 0.0f;
+        if (isCurrentInside != isPreviousInside)
         {
             const float interpolationFactor = previousDistance / (previousDistance - currentDistance);
-            const Vec2 intersect = prev + (curr - prev) * interpolationFactor;
-            output.push_back(intersect);
+            output.push(prev + (curr - prev) * interpolationFactor);
         }
+        if (isCurrentInside)
+            output.push(curr);
         prev = curr;
         previousDistance = currentDistance;
     }
-    return output;
 }
 
-static std::vector<Vec2> polygonIntersection(Polygon polygonA,
-                                             Transform transformA,
-                                             Polygon polygonB,
-                                             Transform transformB)
+static void polygonIntersection(const WorldPolygon& polygonA, const WorldPolygon& polygonB, ClipPolygon& result)
 {
-    std::vector<Vec2> result = transformVertices(polygonA, transformA);
-    std::vector<Vec2> clipVerts = transformVertices(polygonB, transformB);
-    for (uint8_t i = 0; i < polygonB.count && !result.empty(); ++i)
+    result.count = polygonA.count;
+    std::copy_n(polygonA.vertices.begin(), polygonA.count, result.vertices.begin());
+
+    ClipPolygon clipped;
+    for (uint8_t i = 0; i < polygonB.count && result.count != 0; ++i)
     {
-        const Vec2 planePoint = clipVerts[i];
-        const Vec2 planeNormal = transformB.rotation.apply(polygonB.normals[i]);
-        result = clipWithPlane(result, planePoint, planeNormal);
+        clipWithPlane(result, polygonB.vertices[i], polygonB.normals[i], clipped);
+        std::swap(result, clipped);
     }
-    return result;
 }
 
-// --- Polygon vs Polygon ---
-Manifold collide(const Polygon& polygonA, Transform transformA, const Polygon& polygonB, Transform transformB)
+// Separating axis test on the normals of `reference`, tracking the axis with the smallest overlap
+static bool areAxesOverlapping(const WorldPolygon& reference,
+                               const std::pair<const WorldPolygon&, const WorldPolygon&> polygons,
+                               float& overlap,
+                               Vec2& smallestAxis)
+{
+    for (uint8_t i = 0; i < reference.count; ++i)
+    {
+        const Vec2 axis = reference.normals[i];
+        const auto [minA, maxA] = projectPolygon(polygons.first, axis);
+        const auto [minB, maxB] = projectPolygon(polygons.second, axis);
+        const float axisOverlap = std::min(maxA, maxB) - std::max(minA, minB);
+        if (axisOverlap < 0.0f)
+            return false;
+        if (axisOverlap < overlap)
+        {
+            overlap = axisOverlap;
+            smallestAxis = axis;
+        }
+    }
+    return true;
+}
+
+static bool areAxesOverlapping(const WorldPolygon& reference,
+                               const WorldPolygon& polygonA,
+                               const WorldPolygon& polygonB)
+{
+    for (uint8_t i = 0; i < reference.count; ++i)
+    {
+        const Vec2 axis = reference.normals[i];
+        const auto [minA, maxA] = projectPolygon(polygonA, axis);
+        const auto [minB, maxB] = projectPolygon(polygonB, axis);
+        if (std::min(maxA, maxB) - std::max(minA, minB) < 0.0f)
+            return false;
+    }
+    return true;
+}
+
+static void setManifoldPoint(Manifold& manifold, size_t index, Vec2 point, std::pair<Transform, Transform> transforms)
+{
+    manifold.points[index].point = point;
+    manifold.points[index].anchorA = transforms.first.toLocal(point);
+    manifold.points[index].anchorB = transforms.second.toLocal(point);
+}
+
+static Manifold collide(const WorldPolygon& polygonA,
+                        const WorldPolygon& polygonB,
+                        std::pair<Transform, Transform> transforms)
 {
     Manifold manifold{};
 
     float overlap = std::numeric_limits<float>::max();
     Vec2 smallestAxis{1.0f, 0.0f};
-
-    const auto areAxesOverlapping = [&](Polygon polygon, Transform transform)
-    {
-        for (uint8_t i = 0; i < polygon.count; ++i)
-        {
-            const Vec2 axis = transform.rotation.apply(polygon.normals[i]);
-            auto [minA, maxA] = projectPolygon(polygonA, transformA, axis);
-            auto [minB, maxB] = projectPolygon(polygonB, transformB, axis);
-            const float axisOverlap = std::min(maxA, maxB) - std::max(minA, minB);
-            if (axisOverlap < 0.0f)
-                return false;
-            if (axisOverlap < overlap)
-            {
-                overlap = axisOverlap;
-                smallestAxis = axis;
-            }
-        }
-        return true;
-    };
-
-    if (!areAxesOverlapping(polygonA, transformA))
-        return manifold;
-    if (!areAxesOverlapping(polygonB, transformB))
+    if (!areAxesOverlapping(polygonA, {polygonA, polygonB}, overlap, smallestAxis) ||
+        !areAxesOverlapping(polygonB, {polygonA, polygonB}, overlap, smallestAxis))
         return manifold;
 
-    const Vec2 centerA = transformA.apply(polygonA.vertices[0]);
-    Vec2 avgA = centerA;
-    for (uint8_t i = 1; i < polygonA.count; ++i)
-        avgA += transformA.apply(polygonA.vertices[i]);
-    avgA = avgA / static_cast<float>(polygonA.count);
-
-    const Vec2 centerB = transformB.apply(polygonB.vertices[0]);
-    Vec2 avgB = centerB;
-    for (uint8_t i = 1; i < polygonB.count; ++i)
-        avgB += transformB.apply(polygonB.vertices[i]);
-    avgB = avgB / static_cast<float>(polygonB.count);
-
+    const Vec2 avgA = vertexAverage(polygonA);
+    const Vec2 avgB = vertexAverage(polygonB);
     if ((avgB - avgA).dot(smallestAxis) < 0.0f)
         smallestAxis = -smallestAxis;
-
-    std::vector<Vec2> contactVertices = polygonIntersection(polygonA, transformA, polygonB, transformB);
     manifold.normal = smallestAxis;
 
-    if (contactVertices.empty())
+    ClipPolygon contactVertices;
+    polygonIntersection(polygonA, polygonB, contactVertices);
+    if (contactVertices.count == 0)
     {
-        const Vec2 worldContact = (avgA + avgB) * 0.5f;
-        manifold.points[0].point = worldContact;
-        manifold.points[0].anchorA = transformA.toLocal(worldContact);
-        manifold.points[0].anchorB = transformB.toLocal(worldContact);
+        setManifoldPoint(manifold, 0, (avgA + avgB) * 0.5f, transforms);
         manifold.points[0].separation = -overlap;
         manifold.pointCount = 1;
         return manifold;
     }
 
-    std::sort(contactVertices.begin(), contactVertices.end());
+    std::sort(contactVertices.vertices.begin(), contactVertices.vertices.begin() + contactVertices.count);
 
-    const std::size_t count = std::min<std::size_t>(contactVertices.size(), MaxManifoldPoints);
-    for (std::size_t i = 0; i < count; ++i)
+    const size_t count = std::min<size_t>(contactVertices.count, MaxManifoldPoints);
+    for (size_t i = 0; i < count; ++i)
     {
-        const Vec2 contactPoint = contactVertices[i];
-        manifold.points[i].point = contactPoint;
-        manifold.points[i].anchorA = transformA.toLocal(contactPoint);
-        manifold.points[i].anchorB = transformB.toLocal(contactPoint);
+        setManifoldPoint(manifold, i, contactVertices.vertices[i], transforms);
         manifold.points[i].separation = -overlap;
     }
     manifold.pointCount = static_cast<uint8_t>(count);
-
     return manifold;
 }
 
+// --- Polygon vs Polygon ---
+Manifold collide(const Polygon& polygonA, Transform transformA, const Polygon& polygonB, Transform transformB)
+{
+    return collide(toWorld(polygonA, transformA), toWorld(polygonB, transformB), {transformA, transformB});
+}
+
 // --- Circle vs Polygon ---
-static bool isPointInsidePolygon(Vec2 point, Polygon polygon, Transform transform)
+static bool isPointInsidePolygon(Vec2 point, const WorldPolygon& polygon)
 {
     for (uint8_t i = 0; i < polygon.count; ++i)
     {
-        const Vec2 vertex = transform.apply(polygon.vertices[i]);
-        const Vec2 normal = transform.rotation.apply(polygon.normals[i]);
-        if (normal.dot(point - vertex) > 0.0f)
+        if (polygon.normals[i].dot(point - polygon.vertices[i]) > 0.0f)
             return false;
     }
     return true;
+}
+
+struct BoundaryPoint
+{
+    Vec2 point{0.0f, 0.0f};
+    Vec2 normal{1.0f, 0.0f};
+    float distanceSqr = std::numeric_limits<float>::max();
+};
+
+static Vec2 edgeClosestPoint(Vec2 v1, Vec2 v2, Vec2 point, float& edgeParam)
+{
+    const Vec2 edge = v2 - v1;
+    const float edgeLenSq = edge.lengthSqr();
+
+    edgeParam = 0.0f;
+    if (edgeLenSq > 0.0f)
+        edgeParam = std::clamp((point - v1).dot(edge) / edgeLenSq, 0.0f, 1.0f);
+    return v1 + edge * edgeParam;
+}
+
+static BoundaryPoint closestBoundaryPoint(const WorldPolygon& polygon, Vec2 point)
+{
+    BoundaryPoint closest;
+    for (uint8_t i = 0; i < polygon.count; ++i)
+    {
+        float edgeParam;
+        const Vec2 v2 = polygon.vertices[(i + 1) % polygon.count];
+        const Vec2 pointOnEdge = edgeClosestPoint(polygon.vertices[i], v2, point, edgeParam);
+        const Vec2 delta = point - pointOnEdge;
+        const float distSq = delta.lengthSqr();
+        if (distSq >= closest.distanceSqr)
+            continue;
+
+        closest.distanceSqr = distSq;
+        closest.point = pointOnEdge;
+        const bool isInsideEdge = edgeParam > 0.0f && edgeParam < 1.0f;
+        closest.normal = !isInsideEdge && delta.lengthSqr() > kEpsilon * kEpsilon ? delta.normalize()
+                                                                                   : polygon.normals[i];
+    }
+    return closest;
 }
 
 Manifold collide(const Polygon& polygon, Transform transformA, const Circle& circle, Transform transformB)
@@ -416,56 +502,23 @@ Manifold collide(const Polygon& polygon, Transform transformA, const Circle& cir
     Manifold manifold{};
 
     const Vec2 center = transformB.apply(circle.center);
+    const WorldPolygon worldPolygon = toWorld(polygon, transformA);
+    const BoundaryPoint closest = closestBoundaryPoint(worldPolygon, center);
 
-    float minDistSq = std::numeric_limits<float>::max();
-    Vec2 closest{0.0f, 0.0f};
-    Vec2 normal{1.0f, 0.0f};
-
-    for (uint8_t i = 0; i < polygon.count; ++i)
-    {
-        const Vec2 v1 = transformA.apply(polygon.vertices[i]);
-        const Vec2 v2 = transformA.apply(polygon.vertices[(i + 1) % polygon.count]);
-        const Vec2 edge = v2 - v1;
-        const float edgeLenSq = edge.lengthSqr();
-
-        float edgeParam = 0.0f;
-        if (edgeLenSq > 0.0f)
-            edgeParam = std::clamp((center - v1).dot(edge) / edgeLenSq, 0.0f, 1.0f);
-
-        const Vec2 pointOnEdge = v1 + edge * edgeParam;
-        const Vec2 delta = center - pointOnEdge;
-        const float distSq = delta.lengthSqr();
-
-        if (distSq < minDistSq)
-        {
-            minDistSq = distSq;
-            closest = pointOnEdge;
-            if (edgeParam > 0.0f && edgeParam < 1.0f)
-                normal = transformA.rotation.apply(polygon.normals[i]);
-            else
-                normal = delta.lengthSqr() > kEpsilon * kEpsilon ? delta.normalize()
-                                                                 : transformA.rotation.apply(polygon.normals[i]);
-        }
-    }
-
-    const bool isInside = isPointInsidePolygon(center, polygon, transformA);
-    if (!isInside && minDistSq > circle.radius * circle.radius)
+    const bool isInside = isPointInsidePolygon(center, worldPolygon);
+    if (!isInside && closest.distanceSqr > circle.radius * circle.radius)
         return manifold;
 
-    const float distance = std::sqrt(minDistSq);
+    const float distance = std::sqrt(closest.distanceSqr);
+    Vec2 normal = closest.normal;
     if (!isInside && distance > kEpsilon)
-        normal = (center - closest) * (1.0f / distance);
+        normal = (center - closest.point) * (1.0f / distance);
     else if (isInside)
         normal = -normal;
 
-    const Vec2 contactA = closest;
     const Vec2 contactB = center - normal * circle.radius;
-    const Vec2 worldContact = (contactA + contactB) * 0.5f;
-
     manifold.normal = normal;
-    manifold.points[0].point = worldContact;
-    manifold.points[0].anchorA = transformA.toLocal(worldContact);
-    manifold.points[0].anchorB = transformB.toLocal(worldContact);
+    setManifoldPoint(manifold, 0, (closest.point + contactB) * 0.5f, {transformA, transformB});
     manifold.points[0].separation = isInside ? -(circle.radius + distance) : (distance - circle.radius);
     manifold.pointCount = 1;
 
@@ -482,17 +535,8 @@ Manifold collide(const Circle& circle, Transform transformA, const Polygon& poly
 // --- Capsule vs Polygon ---
 Manifold collide(const Capsule& capsule, Transform transformA, const Polygon& polygon, Transform transformB)
 {
-    const Vec2 axis = (capsule.center2 - capsule.center1).normalize();
-    const Vec2 normal = Vec2{-axis.y, axis.x};
-
-    Polygon capsulePoly{};
-    capsulePoly.vertices[0] = capsule.center1;
-    capsulePoly.vertices[1] = capsule.center2;
-    capsulePoly.normals[0] = normal;
-    capsulePoly.normals[1] = -normal;
-    capsulePoly.count = 2;
-
-    return collide(capsulePoly, transformA, polygon, transformB);
+    return collide(
+        toWorld(capsuleCorePolygon(capsule), transformA), toWorld(polygon, transformB), {transformA, transformB});
 }
 
 Manifold collide(const Polygon& polygon, Transform transformA, const Capsule& capsule, Transform transformB)
@@ -659,51 +703,30 @@ bool areColliding(const Segment& segment, Transform transformA, const Capsule& c
     return areColliding(capsule, transformB, segCap, transformA);
 }
 
+static bool areColliding(const WorldPolygon& polygonA, const WorldPolygon& polygonB)
+{
+    return areAxesOverlapping(polygonA, polygonA, polygonB) && areAxesOverlapping(polygonB, polygonA, polygonB);
+}
+
 bool areColliding(const Polygon& polygonA, Transform transformA, const Polygon& polygonB, Transform transformB)
 {
-    const auto axesOverlap = [&](Polygon polygon, Transform transform)
-    {
-        for (uint8_t i = 0; i < polygon.count; ++i)
-        {
-            const Vec2 axis = transform.rotation.apply(polygon.normals[i]);
-            auto [minA, maxA] = projectPolygon(polygonA, transformA, axis);
-            auto [minB, maxB] = projectPolygon(polygonB, transformB, axis);
-            if (std::min(maxA, maxB) - std::max(minA, minB) < 0.0f)
-                return false;
-        }
-        return true;
-    };
-
-    if (!axesOverlap(polygonA, transformA))
-        return false;
-    if (!axesOverlap(polygonB, transformB))
-        return false;
-    return true;
+    return areColliding(toWorld(polygonA, transformA), toWorld(polygonB, transformB));
 }
 
 bool areColliding(const Polygon& polygon, Transform transformA, const Circle& circle, Transform transformB)
 {
     const Vec2 center = transformB.apply(circle.center);
+    const WorldPolygon worldPolygon = toWorld(polygon, transformA);
 
-    if (isPointInsidePolygon(center, polygon, transformA))
+    if (isPointInsidePolygon(center, worldPolygon))
         return true;
 
-    for (uint8_t i = 0; i < polygon.count; ++i)
+    for (uint8_t i = 0; i < worldPolygon.count; ++i)
     {
-        const Vec2 v1 = transformA.apply(polygon.vertices[i]);
-        const Vec2 v2 = transformA.apply(polygon.vertices[(i + 1) % polygon.count]);
-        const Vec2 edge = v2 - v1;
-        const float edgeLenSq = edge.lengthSqr();
-
-        float edgeParam = 0.0f;
-        if (edgeLenSq > 0.0f)
-            edgeParam = std::clamp((center - v1).dot(edge) / edgeLenSq, 0.0f, 1.0f);
-
-        const Vec2 pointOnEdge = v1 + edge * edgeParam;
-        const Vec2 delta = center - pointOnEdge;
-        const float distSq = delta.lengthSqr();
-
-        if (distSq <= circle.radius * circle.radius)
+        float edgeParam;
+        const Vec2 v2 = worldPolygon.vertices[(i + 1) % worldPolygon.count];
+        const Vec2 pointOnEdge = edgeClosestPoint(worldPolygon.vertices[i], v2, center, edgeParam);
+        if ((center - pointOnEdge).lengthSqr() <= circle.radius * circle.radius)
             return true;
     }
 
@@ -717,17 +740,7 @@ bool areColliding(const Circle& circle, Transform transformA, const Polygon& pol
 
 bool areColliding(const Capsule& capsule, Transform transformA, const Polygon& polygon, Transform transformB)
 {
-    const Vec2 axis = (capsule.center2 - capsule.center1).normalize();
-    const Vec2 normal = Vec2{-axis.y, axis.x};
-
-    Polygon capsulePoly{};
-    capsulePoly.vertices[0] = capsule.center1;
-    capsulePoly.vertices[1] = capsule.center2;
-    capsulePoly.normals[0] = normal;
-    capsulePoly.normals[1] = -normal;
-    capsulePoly.count = 2;
-
-    return areColliding(capsulePoly, transformA, polygon, transformB);
+    return areColliding(toWorld(capsuleCorePolygon(capsule), transformA), toWorld(polygon, transformB));
 }
 
 bool areColliding(const Polygon& polygon, Transform transformA, const Capsule& capsule, Transform transformB)
