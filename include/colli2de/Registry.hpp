@@ -230,10 +230,10 @@ class Registry
         tree.moveProxy(treeHandle, AABB::combine(oldAABB, shapeInstance.mBoundingBox));
     }
 
-    using MoveFunction = std::function<void(ShapeInstance&, Transform, TreeType&, BroadPhaseTreeHandle)>;
-    using TranslateFunction = std::function<void(ShapeInstance&, Translation, TreeType&, BroadPhaseTreeHandle)>;
+    using MoveFunction = void (*)(ShapeInstance&, Transform, TreeType&, BroadPhaseTreeHandle);
+    using TranslateFunction = void (*)(ShapeInstance&, Translation, TreeType&, BroadPhaseTreeHandle);
 
-    inline static MoveFunction mMoveFnc[bodyTypesCount][shapeTypesCount] = {
+    static constexpr MoveFunction mMoveFnc[bodyTypesCount][shapeTypesCount] = {
         {
             &Registry<EntityId, Method>::moveDynamicShape<Shape0>,
             &Registry<EntityId, Method>::moveDynamicShape<Shape1>,
@@ -253,7 +253,7 @@ class Registry
             &Registry<EntityId, Method>::moveBulletShape<Shape3>,
         },
     };
-    inline static TranslateFunction mTranslateFnc[bodyTypesCount] = {
+    static constexpr TranslateFunction mTranslateFnc[bodyTypesCount] = {
         &Registry<EntityId, Method>::translateDynamicShape,
         &Registry<EntityId, Method>::translateDynamicShape,
         &Registry<EntityId, Method>::translateBulletShape,
@@ -491,8 +491,9 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
                                [&](ShapeId shapeAId, ShapeId shapeBId)
                                { collisions[0].emplace_back(shapeAId, shapeBId); });
 
-        // Sort to detect duplicates -> duplicates will be adjacent in the sorted vector
-        std::sort(collisions[0].begin(), collisions[0].end());
+        // A pair overlapping several grid cells is found once per cell: sorting makes the duplicates adjacent
+        if constexpr (Method == PartitioningMethod::Grid)
+            std::sort(collisions[0].begin(), collisions[0].end());
     };
     const auto dynamicVsDynamic = [&]()
     {
@@ -501,8 +502,9 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
                 [&](ShapeId shapeAId, ShapeId shapeBId)
                 { collisions[1].emplace_back(std::min(shapeAId, shapeBId), std::max(shapeAId, shapeBId)); });
 
-        // Sort to detect duplicates -> duplicates will be adjacent in the sorted vector
-        std::sort(collisions[1].begin(), collisions[1].end());
+        // A pair overlapping several grid cells is found once per cell: sorting makes the duplicates adjacent
+        if constexpr (Method == PartitioningMethod::Grid)
+            std::sort(collisions[1].begin(), collisions[1].end());
     };
     const auto bulletVsStatic = [&]()
     {
@@ -511,8 +513,9 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
                                [&](ShapeId shapeAId, ShapeId shapeBId)
                                { collisions[2].emplace_back(shapeAId, shapeBId); });
 
-        // Sort to detect duplicates -> duplicates will be adjacent in the sorted vector
-        std::sort(collisions[2].begin(), collisions[2].end());
+        // A pair overlapping several grid cells is found once per cell: sorting makes the duplicates adjacent
+        if constexpr (Method == PartitioningMethod::Grid)
+            std::sort(collisions[2].begin(), collisions[2].end());
     };
     const auto bulletVsDynamic = [&]()
     {
@@ -521,8 +524,9 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
                                [&](ShapeId shapeAId, ShapeId shapeBId)
                                { collisions[3].emplace_back(shapeAId, shapeBId); });
 
-        // Sort to detect duplicates -> duplicates will be adjacent in the sorted vector
-        std::sort(collisions[3].begin(), collisions[3].end());
+        // A pair overlapping several grid cells is found once per cell: sorting makes the duplicates adjacent
+        if constexpr (Method == PartitioningMethod::Grid)
+            std::sort(collisions[3].begin(), collisions[3].end());
     };
     const auto bulletVsBullet = [&]()
     {
@@ -531,8 +535,9 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
                 [&](ShapeId shapeAId, ShapeId shapeBId)
                 { collisions[4].emplace_back(std::min(shapeAId, shapeBId), std::max(shapeAId, shapeBId)); });
 
-        // Sort to detect duplicates -> duplicates will be adjacent in the sorted vector
-        std::sort(collisions[4].begin(), collisions[4].end());
+        // A pair overlapping several grid cells is found once per cell: sorting makes the duplicates adjacent
+        if constexpr (Method == PartitioningMethod::Grid)
+            std::sort(collisions[4].begin(), collisions[4].end());
     };
 
     if (runInParallel)
