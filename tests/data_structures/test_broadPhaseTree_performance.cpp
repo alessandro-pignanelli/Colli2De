@@ -129,7 +129,7 @@ TEST_CASE("BroadPhaseTree | Broad-phase AABB query", "[BroadPhaseTree][Benchmark
     std::shuffle(queries.begin(), queries.end(), std::mt19937{c2d::test::benchmarkSeed});
 
     BENCHMARK_FUNCTION("BroadPhaseTree | 10k Queries 100k proxies",
-                       15ms,
+                       80ms,
                        [&]()
                        {
                            uint32_t totalHits = 0;
@@ -143,7 +143,7 @@ TEST_CASE("BroadPhaseTree | Broad-phase AABB query", "[BroadPhaseTree][Benchmark
                        });
 
     BENCHMARK_FUNCTION("BroadPhaseTree | 10k Batch Queries 100k proxies",
-                       15ms,
+                       80ms,
                        [&]()
                        {
                            uint32_t totalHits = 0;

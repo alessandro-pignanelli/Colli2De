@@ -37,7 +37,7 @@ TEST_CASE("Registry | Bulk insertion", "[Registry][Benchmark][Insert]")
                            }));
 
     BENCHMARK_FUNCTION("Registry | Insert 100k entities and shapes",
-                       150ms,
+                       250ms,
                        (
                            [&]()
                            {

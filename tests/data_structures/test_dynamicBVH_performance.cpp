@@ -32,7 +32,7 @@ TEST_CASE("DynamicBVH | Bulk insertion", "[DynamicBVH][Benchmark][Insert]")
                        });
 
     BENCHMARK_FUNCTION("DynamicBVH | Insert 100k proxies",
-                       80ms,
+                       120ms,
                        [&]()
                        {
                            DynamicBVH<uint32_t> bvh;

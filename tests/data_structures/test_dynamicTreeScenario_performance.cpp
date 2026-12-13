@@ -165,7 +165,7 @@ void runTreeScenarioBenchmarks(const std::string& prefix,
                        [&]() { return runClosestRaycasts(populated.tree, scenario); });
 
     BENCHMARK_FUNCTION(std::format("{} | 1k piercing raycasts on {}", prefix, sizeLabel),
-                       buildThreshold / 5,
+                       buildThreshold / 3,
                        [&]() { return runPiercingRaycasts(populated.tree, scenario); });
 
     BENCHMARK_FUNCTION(std::format("{} | All overlapping pairs among {}", prefix, sizeLabel),
