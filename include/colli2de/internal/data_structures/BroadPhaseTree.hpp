@@ -7,9 +7,10 @@
 #include <colli2de/internal/utils/Methods.hpp>
 #include <colli2de/internal/utils/Serialization.hpp>
 
-#include <functional>
+#include <algorithm>
 #include <map>
 #include <set>
+#include <tsl/robin_map.h>
 #include <vector>
 
 namespace c2d
@@ -63,6 +64,18 @@ struct GridCell
         archive(x, y);
     }
 #endif
+};
+
+struct GridCellHash
+{
+    size_t operator()(GridCell cell) const
+    {
+        // Mixes both coordinates into every bit: the hash map uses the low bits to pick the bucket
+        const uint64_t packed = (static_cast<uint64_t>(static_cast<uint32_t>(cell.x)) << 32) |
+                                static_cast<uint64_t>(static_cast<uint32_t>(cell.y));
+        const uint64_t mixed = packed * 0x9E3779B97F4A7C15ull;
+        return static_cast<size_t>(mixed ^ (mixed >> 32));
+    }
 };
 
 namespace
@@ -198,7 +211,7 @@ class BroadPhaseTree
     std::vector<Proxy> mProxies;                                // Indexed by BroadPhaseTreeHandle
     std::vector<BroadPhaseTreeHandle> mProxiesFreeList;         // For fast recycling
     std::vector<std::pair<GridCell, DynamicBVH<IdType>>> mBvhs; // Each grid cell has its own BVH
-    std::map<GridCell, size_t> mRegions;                        // Maps grid cells to their BVH index
+    tsl::robin_map<GridCell, size_t, GridCellHash> mRegions;    // Maps grid cells to their BVH index
     std::vector<size_t> mBvhFreeList;                           // For fast recycling of BVH indices
 };
 
@@ -569,10 +582,11 @@ void BroadPhaseTree<IdType>::serialize(std::ostream& out) const
     for (const Proxy& proxy : mProxies)
         proxy.serialize(out);
 
-    // Write regions
-    size_t regionsSize = mRegions.size();
+    // Write regions, ordered by cell so equal trees always produce the same bytes
+    const std::map<GridCell, size_t> orderedRegions(mRegions.begin(), mRegions.end());
+    size_t regionsSize = orderedRegions.size();
     writer(regionsSize);
-    for (const auto& [cell, bvhIndex] : mRegions)
+    for (const auto& [cell, bvhIndex] : orderedRegions)
     {
         writer(cell.x);
         writer(cell.y);
@@ -686,7 +700,10 @@ void BroadPhaseTree<IdType>::serialize(Archive& archive)
     archive(mCellSize);
     archive(mProxies);
     archive(mProxiesFreeList);
-    archive(mRegions);
+    // Archived as an ordered map, which cereal supports and keeps the archives deterministic
+    std::map<GridCell, size_t> orderedRegions(mRegions.begin(), mRegions.end());
+    archive(orderedRegions);
+    mRegions = decltype(mRegions)(orderedRegions.begin(), orderedRegions.end());
     archive(mBvhs);
     archive(mBvhFreeList);
 }
