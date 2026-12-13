@@ -19,6 +19,8 @@
 namespace
 {
 constexpr float displacementFactor = 2.2f; // Factor to adjust the displacement for fattening AABBs
+// Height difference between two siblings above which the tree is rebalanced by height instead of by area
+constexpr int32_t maxHeightImbalance = 1;
 } // namespace
 
 namespace c2d
@@ -217,6 +219,9 @@ class DynamicBVH
 
     NodeIndex findBestSiblingIndex(AABB leaf) const;
     NodeIndex balance(NodeIndex index);
+    bool refit(NodeIndex index);
+    bool rotateToReduceArea(NodeIndex index);
+    void swapWithNephew(NodeIndex index, NodeIndex childIndex, NodeIndex nephewIndex);
 
   public:
     class LeafConstIterator
@@ -497,24 +502,111 @@ void DynamicBVH<IdType>::insertLeaf(NodeIndex leafIndex)
         mRootIndex = newParentIndex;
     }
 
-    // Walk up the tree fixing heights and AABBs
-    NodeIndex currentNodeIndex = leaf.mParentIndex;
+    // Walk up the tree fixing heights and AABBs, rotating the nodes to keep the tree both shallow and tight
+    // The rotations of a node only depend on its children and grandchildren: once an ancestor is left untouched,
+    // nothing changes above it. The new parent is already up to date, but its own parent is not.
+    NodeIndex currentNodeIndex = newParentIndex;
     while (currentNodeIndex != INVALID_NODE_INDEX)
     {
-        currentNodeIndex = balance(currentNodeIndex);
-        auto& currentNode = mNodes[currentNodeIndex];
-
-        const NodeIndex child1Index = currentNode.mChild1Index;
-        const NodeIndex child2Index = currentNode.mChild2Index;
-        auto& child1 = mNodes[child1Index];
-        auto& child2 = mNodes[child2Index];
-
-        currentNode.mBoundingBox = AABB::combine(child1.mBoundingBox, child2.mBoundingBox);
-        currentNode.mHeight = 1 + std::max(child1.mHeight, child2.mHeight);
-        currentNode.mCategoryBits = child1.mCategoryBits | child2.mCategoryBits;
-
-        currentNodeIndex = currentNode.mParentIndex;
+        const NodeIndex balancedIndex = balance(currentNodeIndex);
+        const bool isRefitted = refit(balancedIndex);
+        const bool isRotated = rotateToReduceArea(balancedIndex);
+        const bool isUntouched = balancedIndex == currentNodeIndex && !isRefitted && !isRotated;
+        if (isUntouched && currentNodeIndex != newParentIndex)
+            break;
+        currentNodeIndex = mNodes[balancedIndex].mParentIndex;
     }
+}
+
+// Recomputes the box, height and category of a node from its children, returns whether any of them changed
+template <typename IdType>
+bool DynamicBVH<IdType>::refit(NodeIndex index)
+{
+    auto& node = mNodes[index];
+    const auto& child1 = mNodes[node.mChild1Index];
+    const auto& child2 = mNodes[node.mChild2Index];
+
+    const AABB boundingBox = AABB::combine(child1.mBoundingBox, child2.mBoundingBox);
+    const int32_t height = 1 + std::max(child1.mHeight, child2.mHeight);
+    const BitMaskType categoryBits = child1.mCategoryBits | child2.mCategoryBits;
+    const bool isChanged =
+        !boundingBox.isIdentical(node.mBoundingBox) || height != node.mHeight || categoryBits != node.mCategoryBits;
+
+    node.mBoundingBox = boundingBox;
+    node.mHeight = height;
+    node.mCategoryBits = categoryBits;
+    return isChanged;
+}
+
+// Tree rotations of Box2D v3: a child of the node swaps place with a child of its sibling (a nephew) when that
+// shrinks the sibling's box. The node's own box does not change, so the ancestors are not affected.
+template <typename IdType>
+bool DynamicBVH<IdType>::rotateToReduceArea(NodeIndex index)
+{
+    const auto& node = mNodes[index];
+    if (node.mHeight < 2)
+        return false;
+
+    NodeIndex bestChild = INVALID_NODE_INDEX;
+    NodeIndex bestNephew = INVALID_NODE_INDEX;
+    float bestAreaChange = 0.0f;
+    const auto tryRotations = [&](NodeIndex childIndex, NodeIndex siblingIndex)
+    {
+        const auto& sibling = mNodes[siblingIndex];
+        if (sibling.isLeaf())
+            return;
+
+        const float siblingArea = sibling.mBoundingBox.perimeter();
+        const auto& child = mNodes[childIndex];
+        const auto tryNephew = [&](NodeIndex nephewIndex, NodeIndex remainingIndex)
+        {
+            // The swap must keep both the sibling and the node balanced by height
+            const auto& remaining = mNodes[remainingIndex];
+            const int32_t newSiblingHeight = 1 + std::max(child.mHeight, remaining.mHeight);
+            if (std::abs(child.mHeight - remaining.mHeight) > maxHeightImbalance ||
+                std::abs(mNodes[nephewIndex].mHeight - newSiblingHeight) > maxHeightImbalance)
+                return;
+
+            const float area = AABB::combine(child.mBoundingBox, remaining.mBoundingBox).perimeter();
+            if (area - siblingArea < bestAreaChange)
+            {
+                bestAreaChange = area - siblingArea;
+                bestChild = childIndex;
+                bestNephew = nephewIndex;
+            }
+        };
+        tryNephew(sibling.mChild1Index, sibling.mChild2Index);
+        tryNephew(sibling.mChild2Index, sibling.mChild1Index);
+    };
+    tryRotations(node.mChild1Index, node.mChild2Index);
+    tryRotations(node.mChild2Index, node.mChild1Index);
+
+    if (bestChild == INVALID_NODE_INDEX)
+        return false;
+    swapWithNephew(index, bestChild, bestNephew);
+    return true;
+}
+
+template <typename IdType>
+void DynamicBVH<IdType>::swapWithNephew(NodeIndex index, NodeIndex childIndex, NodeIndex nephewIndex)
+{
+    auto& node = mNodes[index];
+    const NodeIndex siblingIndex = node.mChild1Index == childIndex ? node.mChild2Index : node.mChild1Index;
+    auto& sibling = mNodes[siblingIndex];
+
+    if (node.mChild1Index == childIndex)
+        node.mChild1Index = nephewIndex;
+    else
+        node.mChild2Index = nephewIndex;
+    if (sibling.mChild1Index == nephewIndex)
+        sibling.mChild1Index = childIndex;
+    else
+        sibling.mChild2Index = childIndex;
+
+    mNodes[childIndex].mParentIndex = siblingIndex;
+    mNodes[nephewIndex].mParentIndex = index;
+    refit(siblingIndex);
+    refit(index);
 }
 
 template <typename IdType>
@@ -691,7 +783,7 @@ NodeIndex DynamicBVH<IdType>::balance(NodeIndex index)
     NodeIndex grandChild1Index;
     NodeIndex grandChild2Index;
     bool isRightRotation;
-    if (unbalanceBetweenChildren > 1)
+    if (unbalanceBetweenChildren > maxHeightImbalance)
     {
         // Rotate Child2 up
         grandChild1Index = child2.mChild1Index;
@@ -699,7 +791,7 @@ NodeIndex DynamicBVH<IdType>::balance(NodeIndex index)
         movingUpChildIndex = child2Index;
         isRightRotation = true;
     }
-    else if (unbalanceBetweenChildren < -1)
+    else if (unbalanceBetweenChildren < -maxHeightImbalance)
     {
         // Rotate Child1 up
         grandChild1Index = child1.mChild1Index;
