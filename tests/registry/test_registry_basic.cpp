@@ -494,3 +494,47 @@ TEST_CASE("Registry with partitioning | Collisions of an entity are reported onc
         CHECK(uniqueShapePairs(gridCollisions) == uniqueShapePairs(collisions));
     }
 }
+
+TEST_CASE("Registry | Bullet manifolds point from entity A to entity B", "[Registry][Bullet]")
+{
+    Registry<int> registry;
+    registry.createEntity(1, BodyType::Static, Transform({0.0f, 0.0f}));
+    registry.addShape(1, Circle{{0.0f, 0.0f}, 1.0f});
+    registry.createEntity(2, BodyType::Bullet, Transform({5.0f, 0.0f}));
+    registry.addShape(2, Circle{{0.0f, 0.0f}, 0.5f});
+    registry.moveEntity(2, Translation({-3.8f, 0.0f}));
+
+    const auto checkOrientation = [](const auto& collision)
+    {
+        // The bullet ends up on the right of the static circle
+        const float expectedNormalX = collision.entityA == 1 ? 1.0f : -1.0f;
+        CHECK(collision.manifold.normal.x == Approx(expectedNormalX).margin(0.001f));
+        REQUIRE(collision.manifold.pointCount == 1);
+        const Vec2 anchorOnStatic =
+            collision.entityA == 1 ? collision.manifold.points[0].anchorA : collision.manifold.points[0].anchorB;
+        CHECK(anchorOnStatic.x == Approx(1.0f).margin(0.01f));
+    };
+
+    SECTION("Static entity queried")
+    {
+        const auto collisions = registry.getCollisions(1);
+        REQUIRE(collisions.size() == 1);
+        CHECK(collisions[0].entityA == 1);
+        checkOrientation(collisions[0]);
+    }
+
+    SECTION("Bullet entity queried")
+    {
+        const auto collisions = registry.getCollisions(2);
+        REQUIRE(collisions.size() == 1);
+        CHECK(collisions[0].entityA == 2);
+        checkOrientation(collisions[0]);
+    }
+
+    SECTION("All pairs")
+    {
+        const auto collisions = registry.getCollidingPairs();
+        REQUIRE(collisions.size() == 1);
+        checkOrientation(collisions[0]);
+    }
+}

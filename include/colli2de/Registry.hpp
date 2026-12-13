@@ -657,42 +657,20 @@ void Registry<EntityId, Method>::narrowPhaseCollision(ShapeId shapeAId,
     if (entityA.mType == BodyType::Bullet && entityB.mType == BodyType::Bullet)
     {
         const auto& previousTransform = mBulletPreviousTransforms.at(entityAId);
-        const auto& currentTransform = entityA.mTransform;
-
-        if (entityB.mType != BodyType::Bullet)
-        {
-            manifold = std::visit(
-                [&](const auto& queryShapeConcrete, const auto& otherShapeConcrete)
-                {
-                    const auto sweepCollision = c2d::sweep(queryShapeConcrete,
-                                                           previousTransform,
-                                                           currentTransform,
-                                                           otherShapeConcrete,
-                                                           entityB.mTransform);
-                    return sweepCollision ? std::make_optional(sweepCollision->manifold) : std::nullopt;
-                },
-                entityAShape.mShape,
-                entityBShape.mShape);
-        }
-        else
-        {
-            const auto& otherPreviousTransform = mBulletPreviousTransforms.at(entityBId);
-            const auto& otherCurrentTransform = entityB.mTransform;
-
-            manifold = std::visit(
-                [&](const auto& queryShapeConcrete, const auto& otherShapeConcrete)
-                {
-                    const auto sweepCollision = c2d::sweep(queryShapeConcrete,
-                                                           previousTransform,
-                                                           currentTransform,
-                                                           otherShapeConcrete,
-                                                           otherPreviousTransform,
-                                                           otherCurrentTransform);
-                    return sweepCollision ? std::make_optional(sweepCollision->manifold) : std::nullopt;
-                },
-                entityAShape.mShape,
-                entityBShape.mShape);
-        }
+        const auto& otherPreviousTransform = mBulletPreviousTransforms.at(entityBId);
+        manifold = std::visit(
+            [&](const auto& queryShapeConcrete, const auto& otherShapeConcrete)
+            {
+                const auto sweepCollision = c2d::sweep(queryShapeConcrete,
+                                                       previousTransform,
+                                                       entityA.mTransform,
+                                                       otherShapeConcrete,
+                                                       otherPreviousTransform,
+                                                       entityB.mTransform);
+                return sweepCollision ? std::make_optional(sweepCollision->manifold) : std::nullopt;
+            },
+            entityAShape.mShape,
+            entityBShape.mShape);
     }
     else if (entityA.mType == BodyType::Bullet || entityB.mType == BodyType::Bullet)
     {
@@ -716,6 +694,10 @@ void Registry<EntityId, Method>::narrowPhaseCollision(ShapeId shapeAId,
             },
             bulletShape.mShape,
             otherShape.mShape);
+
+        // The sweep is computed from the bullet: turn the manifold around when the bullet is entity B
+        if (manifold && entityB.mType == BodyType::Bullet)
+            manifold->reverse();
     }
     else
     {
