@@ -605,21 +605,29 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
         }
     }
 
+    // Sequential on purpose: the narrow phase appends to a single result vector
     std::vector<EntityCollision> collisionsInfo;
-    const auto onCollision = [&](size_t i, std::vector<ShapeId>& collisions)
+    std::vector<ShapeId> hits;
+    const auto queryTree = [&](const TreeType& tree)
     {
-        // A shape spanning several grid cells is found once per cell: sorting makes the duplicates adjacent
-        if constexpr (Method == PartitioningMethod::Grid)
-            std::sort(collisions.begin(), collisions.end());
-        narrowPhaseCollisions(shapesQueried[i], collisions, collisionsInfo);
+        for (size_t i = 0; i < queries.size(); ++i)
+        {
+            hits.clear();
+            tree.query(queries[i].first, hits, queries[i].second);
+            if (hits.empty())
+                continue;
+
+            // A shape spanning several grid cells is found once per cell: sorting makes the duplicates adjacent
+            if constexpr (Method == PartitioningMethod::Grid)
+                std::sort(hits.begin(), hits.end());
+            narrowPhaseCollisions(shapesQueried[i], hits, collisionsInfo);
+        }
     };
 
     if (entity.mType != BodyType::Static)
-    {
-        treeFor(BodyType::Static).batchQuery(queries, onCollision);
-    }
-    treeFor(BodyType::Dynamic).batchQuery(queries, onCollision);
-    treeFor(BodyType::Bullet).batchQuery(queries, onCollision);
+        queryTree(treeFor(BodyType::Static));
+    queryTree(treeFor(BodyType::Dynamic));
+    queryTree(treeFor(BodyType::Bullet));
 
     return collisionsInfo;
 }
