@@ -420,6 +420,9 @@ void BroadPhaseTree<IdType>::moveProxy(BroadPhaseTreeHandle handle, AABB boundin
             const bool isNotInOld = (x < oldMinCell.x || x > oldMaxCell.x || y < oldMinCell.y || y > oldMaxCell.y);
             const bool isNotInNew = (x < newMinCell.x || x > newMaxCell.x || y < newMinCell.y || y > newMaxCell.y);
 
+            // The corners of the union of both ranges can be in neither of them
+            if (isNotInOld && isNotInNew)
+                continue;
             if (isNotInOld)
                 addToCell(cell);
             else if (isNotInNew)

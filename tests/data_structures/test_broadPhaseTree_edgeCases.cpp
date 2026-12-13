@@ -96,3 +96,24 @@ TEST_CASE("BroadPhaseTree | piercing raycast finds the same proxies as a single 
         CHECK(hitIds(gridHits) == hitIds(bvhHits));
     }
 }
+
+TEST_CASE("BroadPhaseTree | moving diagonally across cells leaves nothing behind", "[BroadPhaseTree][Move]")
+{
+    BroadPhaseTree<uint32_t> tree(10);
+
+    // Overlaps cells (0, 0) and (10, 0), then moves to cells (10, 0) and (10, 10): the corner cell (0, 10) is in
+    // neither range
+    const auto handle = tree.addProxy(7, {{8.0f, 1.0f}, {12.0f, 3.0f}});
+    tree.moveProxy(handle, {{11.0f, 8.0f}, {13.0f, 12.0f}});
+
+    tree.moveProxy(handle, {{100.0f, 100.0f}, {102.0f, 102.0f}});
+
+    std::vector<uint32_t> hits;
+    tree.query({{9.0f, 9.0f}, {12.0f, 11.0f}}, hits);
+    CHECK(hits.empty());
+
+    size_t pairCount = 0;
+    tree.addProxy(8, {{5.0f, 5.0f}, {15.0f, 15.0f}});
+    tree.findAllCollisions([&](uint32_t, uint32_t) { ++pairCount; });
+    CHECK(pairCount == 0);
+}
