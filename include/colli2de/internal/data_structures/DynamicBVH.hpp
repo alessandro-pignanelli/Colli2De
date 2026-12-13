@@ -5,6 +5,7 @@
 #include <colli2de/internal/utils/Debug.hpp>
 #include <colli2de/internal/utils/Methods.hpp>
 #include <colli2de/internal/utils/Serialization.hpp>
+#include <colli2de/internal/utils/TraversalStack.hpp>
 
 #include <algorithm>
 #include <cstdint>
@@ -127,13 +128,22 @@ class DynamicBVH
     // AABB queries
     template <typename Allocator>
     void query(AABB queryAABB, std::vector<IdType, Allocator>& intersections, BitMaskType maskBits = ~0ull) const;
+    // Calls onLeaf(const BVHNode<IdType>&) for every leaf overlapping the AABB and matching the mask
+    template <typename OnLeaf>
+    void queryLeaves(AABB queryAABB, BitMaskType maskBits, OnLeaf&& onLeaf) const;
+    // Callback signature: void(size_t queryIndex, std::pmr::vector<IdType>& hits)
+    template <typename Callback>
     void batchQuery(std::pmr::monotonic_buffer_resource& poolResource,
                     const std::pmr::vector<std::pair<AABB, BitMaskType>>& queries,
-                    const std::function<void(size_t, std::pmr::vector<IdType>&)>& callback) const;
-    void batchQuery(const std::vector<std::pair<AABB, BitMaskType>>& queries,
-                    const std::function<void(size_t, std::vector<IdType>&)>& callback) const;
-    void findAllCollisions(const std::function<void(IdType, IdType)>& callback) const;
-    void findAllCollisions(const DynamicBVH<IdType>& other, const std::function<void(IdType, IdType)>& callback) const;
+                    Callback&& callback) const;
+    // Callback signature: void(size_t queryIndex, std::vector<IdType>& hits)
+    template <typename Callback>
+    void batchQuery(const std::vector<std::pair<AABB, BitMaskType>>& queries, Callback&& callback) const;
+    // Callback signature: void(IdType, IdType)
+    template <typename Callback>
+    void findAllCollisions(Callback&& callback) const;
+    template <typename Callback>
+    void findAllCollisions(const DynamicBVH<IdType>& other, Callback&& callback) const;
 
     // Finite raycast queries
     std::optional<RaycastInfo> firstHitRaycast(Ray ray, BitMaskType maskBits = ~0ull) const;
@@ -172,14 +182,23 @@ class DynamicBVH
 
     void insertLeaf(NodeIndex leaf);
     void removeLeaf(NodeIndex leafIndex);
-    void findPairsBetween(NodeIndex nodeAIdx,
-                          NodeIndex nodeBIdx,
-                          const std::function<void(IdType, IdType)>& callback) const;
+    template <typename Callback>
     void findPairsBetween(const DynamicBVH<IdType>& other,
                           NodeIndex nodeAIdx,
                           NodeIndex nodeBIdx,
-                          const std::function<void(IdType, IdType)>& callback) const;
-    void findAllCollisionsRecursive(NodeIndex nodeIdx, const std::function<void(IdType, IdType)>& callback) const;
+                          Callback& callback) const;
+    template <typename Callback>
+    void findAllCollisionsRecursive(NodeIndex nodeIdx, Callback& callback) const;
+
+    // Depth-first traversal of the nodes matching the mask. visitNode(const BVHNode&) returns whether
+    // the node's subtree has to be explored; leaves are reported to visitNode as well.
+    template <typename VisitNode>
+    void traverse(BitMaskType maskBits, VisitNode&& visitNode) const;
+
+    template <typename RayType>
+    std::optional<RaycastInfo> firstHitRaycastImpl(RayType ray, BitMaskType maskBits) const;
+    template <typename RayType>
+    void piercingRaycastImpl(RayType ray, std::set<RaycastInfo>& hits, BitMaskType maskBits) const;
 
     NodeIndex findBestSiblingIndex(AABB leaf) const;
     NodeIndex balance(NodeIndex index);
@@ -407,7 +426,7 @@ bool DynamicBVH<IdType>::moveProxy(NodeIndex nodeIndex, AABB newAABB)
         const NodeIndex child2 = parent.mChild2Index;
 
         const AABB newParentAABB = AABB::combine(mNodes[child1].mBoundingBox, mNodes[child2].mBoundingBox);
-        if (newParentAABB == parent.mBoundingBox)
+        if (newParentAABB.isIdentical(parent.mBoundingBox))
             break;
 
         parent.mBoundingBox = newParentAABB;
@@ -534,37 +553,109 @@ void DynamicBVH<IdType>::removeLeaf(NodeIndex leafIndex)
     }
 }
 
+// Branch-and-bound search of the sibling minimizing the surface area heuristic (SAH) cost, as in Box2D v3
+// (https://box2d.org/posts/2024/08/insert-test/). The cost of a candidate is the perimeter of the new parent plus
+// the perimeter increase of every ancestor ("inherited" cost).
 template <typename IdType>
 NodeIndex DynamicBVH<IdType>::findBestSiblingIndex(AABB leaf) const
 {
-    NodeIndex index = mRootIndex;
+    const Vec2 leafCenter = leaf.center();
+    const float leafArea = leaf.perimeter();
 
-    // Find the best sibling for the new leaf
+    NodeIndex index = mRootIndex;
+    float areaBase = mNodes[index].mBoundingBox.perimeter();
+    float directCost = AABB::combine(mNodes[index].mBoundingBox, leaf).perimeter();
+    float inheritedCost = 0.0f;
+
+    NodeIndex bestSibling = index;
+    float bestCost = directCost;
+
     while (!mNodes[index].isLeaf())
     {
         const NodeIndex child1Index = mNodes[index].mChild1Index;
         const NodeIndex child2Index = mNodes[index].mChild2Index;
 
-        const AABB combined = AABB::combine(leaf, mNodes[index].mBoundingBox);
-        const float cost = combined.perimeter();
-        const float inheritedCost = 2.0f * cost;
+        const float cost = directCost + inheritedCost;
+        if (cost < bestCost)
+        {
+            bestSibling = index;
+            bestCost = cost;
+        }
 
-        const auto child1LeafCombined = AABB::combine(leaf, mNodes[child1Index].mBoundingBox);
-        const float cost1 =
-            mNodes[child1Index].isLeaf()
-                ? child1LeafCombined.perimeter() + inheritedCost
-                : child1LeafCombined.perimeter() - mNodes[child1Index].mBoundingBox.perimeter() + inheritedCost;
+        // Inheritance cost seen by the children
+        inheritedCost += directCost - areaBase;
 
-        const auto child2LeafCombined = AABB::combine(leaf, mNodes[child2Index].mBoundingBox);
-        const float cost2 =
-            mNodes[child2Index].isLeaf()
-                ? child2LeafCombined.perimeter() + inheritedCost
-                : child2LeafCombined.perimeter() - mNodes[child2Index].mBoundingBox.perimeter() + inheritedCost;
+        const auto& child1 = mNodes[child1Index];
+        const auto& child2 = mNodes[child2Index];
+        const bool isLeaf1 = child1.isLeaf();
+        const bool isLeaf2 = child2.isLeaf();
 
-        index = (cost1 < cost2) ? child1Index : child2Index;
+        // Lower bound of the cost of inserting the leaf below each child
+        float lowerCost1 = std::numeric_limits<float>::max();
+        float lowerCost2 = std::numeric_limits<float>::max();
+        float area1 = 0.0f;
+        float area2 = 0.0f;
+        const float directCost1 = AABB::combine(child1.mBoundingBox, leaf).perimeter();
+        const float directCost2 = AABB::combine(child2.mBoundingBox, leaf).perimeter();
+
+        if (isLeaf1)
+        {
+            const float cost1 = directCost1 + inheritedCost;
+            if (cost1 < bestCost)
+            {
+                bestSibling = child1Index;
+                bestCost = cost1;
+            }
+        }
+        else
+        {
+            area1 = child1.mBoundingBox.perimeter();
+            lowerCost1 = inheritedCost + directCost1 + std::min(leafArea - area1, 0.0f);
+        }
+
+        if (isLeaf2)
+        {
+            const float cost2 = directCost2 + inheritedCost;
+            if (cost2 < bestCost)
+            {
+                bestSibling = child2Index;
+                bestCost = cost2;
+            }
+        }
+        else
+        {
+            area2 = child2.mBoundingBox.perimeter();
+            lowerCost2 = inheritedCost + directCost2 + std::min(leafArea - area2, 0.0f);
+        }
+
+        if (isLeaf1 && isLeaf2)
+            break;
+        // The cost cannot decrease anymore
+        if (bestCost <= lowerCost1 && bestCost <= lowerCost2)
+            break;
+
+        if (lowerCost1 == lowerCost2 && !isLeaf1)
+        {
+            // Both children fully contain the leaf: fall back to the centroid distance
+            lowerCost1 = (child1.mBoundingBox.center() - leafCenter).lengthSqr();
+            lowerCost2 = (child2.mBoundingBox.center() - leafCenter).lengthSqr();
+        }
+
+        if (lowerCost1 < lowerCost2 && !isLeaf1)
+        {
+            index = child1Index;
+            areaBase = area1;
+            directCost = directCost1;
+        }
+        else
+        {
+            index = child2Index;
+            areaBase = area2;
+            directCost = directCost2;
+        }
     }
 
-    return index;
+    return bestSibling;
 }
 
 template <typename IdType>
@@ -705,45 +796,60 @@ auto DynamicBVH<IdType>::leavesView() const
 }
 
 template <typename IdType>
+template <typename VisitNode>
+void DynamicBVH<IdType>::traverse(BitMaskType maskBits, VisitNode&& visitNode) const
+{
+    if (mRootIndex == INVALID_NODE_INDEX)
+        return;
+
+    TraversalStack<NodeIndex> stack;
+    stack.push(mRootIndex);
+
+    while (!stack.empty())
+    {
+        const auto& node = mNodes[stack.pop()];
+
+        // Collision detected only if the node's categoryBits match the maskBits
+        if (!node.matchesMask(maskBits))
+            continue;
+        if (!visitNode(node) || node.isLeaf())
+            continue;
+
+        stack.push(node.mChild1Index);
+        stack.push(node.mChild2Index);
+    }
+}
+
+template <typename IdType>
+template <typename OnLeaf>
+void DynamicBVH<IdType>::queryLeaves(AABB queryAABB, BitMaskType maskBits, OnLeaf&& onLeaf) const
+{
+    traverse(maskBits,
+             [&](const BVHNode<IdType>& node)
+             {
+                 // Skip the whole subtree (since it is contained in the node's AABB)
+                 if (!node.mBoundingBox.intersects(queryAABB))
+                     return false;
+                 if (node.isLeaf())
+                     onLeaf(node);
+                 return true;
+             });
+}
+
+template <typename IdType>
 template <typename Allocator>
 void DynamicBVH<IdType>::query(AABB queryAABB,
                                std::vector<IdType, Allocator>& intersections,
                                BitMaskType maskBits) const
 {
-    if (mRootIndex == INVALID_NODE_INDEX)
-        return;
-
-    std::vector<NodeIndex> stack = {mRootIndex};
-
-    while (!stack.empty())
-    {
-        const NodeIndex nodeIndex = stack.back();
-        stack.pop_back();
-        const auto& node = mNodes[nodeIndex];
-
-        // Collision detected only if the node's categoryBits match the maskBits
-        if (!node.matchesMask(maskBits))
-            continue;
-        // Skip the whole subtree (since it is contained in the node's AABB)
-        if (!node.mBoundingBox.intersects(queryAABB))
-            continue;
-
-        if (node.isLeaf())
-        {
-            intersections.push_back(node.mId);
-        }
-        else
-        {
-            stack.push_back(node.mChild1Index);
-            stack.push_back(node.mChild2Index);
-        }
-    }
+    queryLeaves(queryAABB, maskBits, [&](const BVHNode<IdType>& leaf) { intersections.push_back(leaf.mId); });
 }
 
 template <typename IdType>
+template <typename Callback>
 void DynamicBVH<IdType>::batchQuery(std::pmr::monotonic_buffer_resource& poolResource,
                                     const std::pmr::vector<std::pair<AABB, BitMaskType>>& queries,
-                                    const std::function<void(size_t, std::pmr::vector<IdType>&)>& callback) const
+                                    Callback&& callback) const
 {
     C2D_PARALLEL_FOR(0,
                      queries.size(),
@@ -757,8 +863,9 @@ void DynamicBVH<IdType>::batchQuery(std::pmr::monotonic_buffer_resource& poolRes
 }
 
 template <typename IdType>
+template <typename Callback>
 void DynamicBVH<IdType>::batchQuery(const std::vector<std::pair<AABB, BitMaskType>>& queries,
-                                    const std::function<void(size_t, std::vector<IdType>&)>& callback) const
+                                    Callback&& callback) const
 {
     C2D_PARALLEL_FOR(0,
                      queries.size(),
@@ -772,184 +879,108 @@ void DynamicBVH<IdType>::batchQuery(const std::vector<std::pair<AABB, BitMaskTyp
 }
 
 template <typename IdType>
+template <typename RayType>
+void DynamicBVH<IdType>::piercingRaycastImpl(RayType ray, std::set<RaycastInfo>& hits, BitMaskType maskBits) const
+{
+    const PrecomputedRay precomputedRay(ray);
+    traverse(maskBits,
+             [&](const BVHNode<IdType>& node)
+             {
+                 float entryTime;
+                 float exitTime;
+                 if (!precomputedRay.intersects(node.mBoundingBox, entryTime, exitTime))
+                     return false;
+                 if (node.isLeaf())
+                     hits.insert(RaycastInfo::fromRay(node.mId, ray, entryTime, exitTime));
+                 return true;
+             });
+}
+
+template <typename IdType>
+template <typename RayType>
+std::optional<typename DynamicBVH<IdType>::RaycastInfo> DynamicBVH<IdType>::firstHitRaycastImpl(
+    RayType ray, BitMaskType maskBits) const
+{
+    std::optional<RaycastInfo> firstHit;
+    float firstHitTime = std::numeric_limits<float>::max();
+
+    const PrecomputedRay precomputedRay(ray);
+    traverse(maskBits,
+             [&](const BVHNode<IdType>& node)
+             {
+                 float entryTime;
+                 float exitTime;
+                 if (!precomputedRay.intersects(node.mBoundingBox, entryTime, exitTime))
+                     return false;
+                 // Children are contained in this node, so they cannot be entered earlier than it
+                 if (entryTime >= firstHitTime)
+                     return false;
+                 if (node.isLeaf())
+                 {
+                     firstHitTime = entryTime;
+                     firstHit = RaycastInfo::fromRay(node.mId, ray, entryTime, exitTime);
+                 }
+                 return true;
+             });
+
+    return firstHit;
+}
+
+template <typename IdType>
 void DynamicBVH<IdType>::piercingRaycast(Ray ray, std::set<RaycastInfo>& hits, BitMaskType maskBits) const
 {
-    if (mRootIndex == INVALID_NODE_INDEX)
-        return;
-
-    std::vector<NodeIndex> stack = {mRootIndex};
-
-    while (!stack.empty())
-    {
-        const NodeIndex nodeIndex = stack.back();
-        stack.pop_back();
-        const auto& node = mNodes[nodeIndex];
-
-        // Collision detected only if the node's categoryBits match the maskBits
-        if (!node.matchesMask(maskBits))
-            continue;
-
-        const auto intersection = node.mBoundingBox.intersects(ray);
-        if (!intersection)
-            continue;
-
-        if (node.isLeaf())
-        {
-            hits.insert(RaycastInfo::fromRay(node.mId, ray, *intersection));
-        }
-        else
-        {
-            stack.push_back(node.mChild1Index);
-            stack.push_back(node.mChild2Index);
-        }
-    }
+    piercingRaycastImpl(ray, hits, maskBits);
 }
 
 template <typename IdType>
 std::optional<typename DynamicBVH<IdType>::RaycastInfo> DynamicBVH<IdType>::firstHitRaycast(Ray ray,
                                                                                             BitMaskType maskBits) const
 {
-    if (mRootIndex == INVALID_NODE_INDEX)
-        return std::nullopt;
-
-    std::optional<RaycastInfo> firstHit;
-    float firstHitTime = std::numeric_limits<float>::max();
-
-    std::vector<NodeIndex> stack = {mRootIndex};
-
-    while (!stack.empty())
-    {
-        const NodeIndex nodeIndex = stack.back();
-        stack.pop_back();
-        const auto& node = mNodes[nodeIndex];
-
-        // Collision detected only if the node's categoryBits match the maskBits
-        if (!node.matchesMask(maskBits))
-            continue;
-
-        const auto intersection = node.mBoundingBox.intersects(ray);
-        if (!intersection)
-            continue;
-
-        if (node.isLeaf())
-        {
-            if (intersection->first < firstHitTime)
-            {
-                firstHitTime = intersection->first;
-                firstHit = RaycastInfo::fromRay(node.mId, ray, *intersection);
-            }
-        }
-        else
-        {
-            stack.push_back(node.mChild1Index);
-            stack.push_back(node.mChild2Index);
-        }
-    }
-
-    return firstHit;
+    return firstHitRaycastImpl(ray, maskBits);
 }
 
 template <typename IdType>
 void DynamicBVH<IdType>::piercingRaycast(InfiniteRay ray, std::set<RaycastInfo>& hits, BitMaskType maskBits) const
 {
-    if (mRootIndex == INVALID_NODE_INDEX)
-        return;
-
-    std::vector<NodeIndex> stack = {mRootIndex};
-
-    while (!stack.empty())
-    {
-        const NodeIndex nodeIndex = stack.back();
-        stack.pop_back();
-        const auto& node = mNodes[nodeIndex];
-
-        // Collision detected only if the node's categoryBits match the maskBits
-        if (!node.matchesMask(maskBits))
-            continue;
-
-        const auto intersection = node.mBoundingBox.intersects(ray);
-        if (!intersection)
-            continue;
-
-        if (node.isLeaf())
-        {
-            hits.insert(RaycastInfo::fromRay(node.mId, ray, *intersection));
-        }
-        else
-        {
-            stack.push_back(node.mChild1Index);
-            stack.push_back(node.mChild2Index);
-        }
-    }
+    piercingRaycastImpl(ray, hits, maskBits);
 }
 
 template <typename IdType>
 std::optional<typename DynamicBVH<IdType>::RaycastInfo> DynamicBVH<IdType>::firstHitRaycast(InfiniteRay ray,
                                                                                             BitMaskType maskBits) const
 {
-    if (mRootIndex == INVALID_NODE_INDEX)
-        return std::nullopt;
-
-    std::optional<RaycastInfo> firstHit;
-    float firstHitTime = std::numeric_limits<float>::max();
-
-    std::vector<NodeIndex> stack = {mRootIndex};
-
-    while (!stack.empty())
-    {
-        const NodeIndex nodeIndex = stack.back();
-        stack.pop_back();
-        const auto& node = mNodes[nodeIndex];
-
-        // Collision detected only if the node's categoryBits match the maskBits
-        if (!node.matchesMask(maskBits))
-            continue;
-
-        const auto intersection = node.mBoundingBox.intersects(ray);
-        if (!intersection)
-            continue;
-
-        if (node.isLeaf())
-        {
-            if (intersection->first < firstHitTime)
-            {
-                firstHitTime = intersection->first;
-                firstHit = RaycastInfo::fromRay(node.mId, ray, *intersection);
-            }
-        }
-        else
-        {
-            stack.push_back(node.mChild1Index);
-            stack.push_back(node.mChild2Index);
-        }
-    }
-
-    return firstHit;
+    return firstHitRaycastImpl(ray, maskBits);
 }
 
 template <typename IdType>
-void DynamicBVH<IdType>::findAllCollisions(const std::function<void(IdType, IdType)>& callback) const
+template <typename Callback>
+void DynamicBVH<IdType>::findAllCollisions(Callback&& callback) const
 {
     findAllCollisionsRecursive(mRootIndex, callback);
 }
 
 template <typename IdType>
-void DynamicBVH<IdType>::findAllCollisions(const DynamicBVH<IdType>& other,
-                                           const std::function<void(IdType, IdType)>& callback) const
+template <typename Callback>
+void DynamicBVH<IdType>::findAllCollisions(const DynamicBVH<IdType>& other, Callback&& callback) const
 {
     findPairsBetween(other, mRootIndex, other.mRootIndex, callback);
 }
 
 template <typename IdType>
-void DynamicBVH<IdType>::findPairsBetween(NodeIndex nodeAIdx,
+template <typename Callback>
+void DynamicBVH<IdType>::findPairsBetween(const DynamicBVH<IdType>& other,
+                                          NodeIndex nodeAIdx,
                                           NodeIndex nodeBIdx,
-                                          const std::function<void(IdType, IdType)>& callback) const
+                                          Callback& callback) const
 {
-    if (nodeAIdx == INVALID_NODE_INDEX || nodeBIdx == INVALID_NODE_INDEX || nodeAIdx == nodeBIdx)
+    if (nodeAIdx == INVALID_NODE_INDEX || nodeBIdx == INVALID_NODE_INDEX)
+        return;
+    // Within the same tree, a node never pairs with itself
+    if (this == &other && nodeAIdx == nodeBIdx)
         return;
 
     const auto& nodeA = mNodes[nodeAIdx];
-    const auto& nodeB = mNodes[nodeBIdx];
+    const auto& nodeB = other.mNodes[nodeBIdx];
 
     // Check bitmask compatibility
     if (!nodeA.matchesMask(nodeB.mCategoryBits) || !nodeB.matchesMask(nodeA.mCategoryBits))
@@ -957,49 +988,16 @@ void DynamicBVH<IdType>::findPairsBetween(NodeIndex nodeAIdx,
     if (!nodeA.mBoundingBox.intersects(nodeB.mBoundingBox))
         return;
 
-    if (nodeA.isLeaf() && nodeB.isLeaf())
+    const bool isLeafA = nodeA.isLeaf();
+    const bool isLeafB = nodeB.isLeaf();
+    if (isLeafA && isLeafB)
     {
         callback(nodeA.mId, nodeB.mId);
         return;
     }
 
     // Expand the node with greater height (heuristic)
-    if (nodeA.isLeaf() || (!nodeB.isLeaf() && nodeB.mHeight > nodeA.mHeight))
-    {
-        findPairsBetween(nodeAIdx, nodeB.mChild1Index, callback);
-        findPairsBetween(nodeAIdx, nodeB.mChild2Index, callback);
-    }
-    else
-    {
-        findPairsBetween(nodeA.mChild1Index, nodeBIdx, callback);
-        findPairsBetween(nodeA.mChild2Index, nodeBIdx, callback);
-    }
-}
-
-template <typename IdType>
-void DynamicBVH<IdType>::findPairsBetween(const DynamicBVH<IdType>& other,
-                                          NodeIndex nodeAIdx,
-                                          NodeIndex nodeBIdx,
-                                          const std::function<void(IdType, IdType)>& callback) const
-{
-    if (nodeAIdx == INVALID_NODE_INDEX || nodeBIdx == INVALID_NODE_INDEX)
-        return;
-
-    const auto& nodeA = mNodes[nodeAIdx];
-    const auto& nodeB = other.mNodes[nodeBIdx];
-
-    if (!nodeA.matchesMask(nodeB.mCategoryBits) || !nodeB.matchesMask(nodeA.mCategoryBits))
-        return;
-    if (!nodeA.mBoundingBox.intersects(nodeB.mBoundingBox))
-        return;
-
-    if (nodeA.isLeaf() && nodeB.isLeaf())
-    {
-        callback(nodeA.mId, nodeB.mId);
-        return;
-    }
-
-    if (nodeA.isLeaf() || (!nodeB.isLeaf() && nodeB.mHeight > nodeA.mHeight))
+    if (isLeafA || (!isLeafB && nodeB.mHeight > nodeA.mHeight))
     {
         findPairsBetween(other, nodeAIdx, nodeB.mChild1Index, callback);
         findPairsBetween(other, nodeAIdx, nodeB.mChild2Index, callback);
@@ -1012,8 +1010,8 @@ void DynamicBVH<IdType>::findPairsBetween(const DynamicBVH<IdType>& other,
 }
 
 template <typename IdType>
-void DynamicBVH<IdType>::findAllCollisionsRecursive(NodeIndex nodeIdx,
-                                                    const std::function<void(IdType, IdType)>& callback) const
+template <typename Callback>
+void DynamicBVH<IdType>::findAllCollisionsRecursive(NodeIndex nodeIdx, Callback& callback) const
 {
     if (nodeIdx == INVALID_NODE_INDEX)
         return;
@@ -1023,7 +1021,7 @@ void DynamicBVH<IdType>::findAllCollisionsRecursive(NodeIndex nodeIdx,
         return;
 
     // Check all pairs between children
-    findPairsBetween(node.mChild1Index, node.mChild2Index, callback);
+    findPairsBetween(*this, node.mChild1Index, node.mChild2Index, callback);
 
     // Check pairs within each child
     findAllCollisionsRecursive(node.mChild1Index, callback);
