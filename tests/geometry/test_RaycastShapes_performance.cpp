@@ -14,8 +14,7 @@ using namespace std::chrono;
 
 TEST_CASE("Raycast performance: Circle", "[Raycast][Benchmark][Circle]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
-    microseconds elapsed;
+    const auto seed = c2d::test::benchmarkSeed;
     auto circles = generateRandomCircles(100'000, -50.0f, 50.0f, 1.0f, seed);
     auto rays = generateRandomRays(100'000, -60.0f, 60.0f, seed + 1);
 
@@ -48,8 +47,7 @@ TEST_CASE("Raycast performance: Circle", "[Raycast][Benchmark][Circle]")
 
 TEST_CASE("Raycast performance: Segment", "[Raycast][Benchmark][Segment]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
-    microseconds elapsed;
+    const auto seed = c2d::test::benchmarkSeed;
     auto segments = generateRandomSegments(100'000, -50.0f, 50.0f, 4.0f, seed);
     auto rays = generateRandomRays(100'000, -60.0f, 60.0f, seed + 1);
 
@@ -82,8 +80,7 @@ TEST_CASE("Raycast performance: Segment", "[Raycast][Benchmark][Segment]")
 
 TEST_CASE("Raycast performance: Capsule", "[Raycast][Benchmark][Capsule]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
-    microseconds elapsed;
+    const auto seed = c2d::test::benchmarkSeed;
     auto capsules = generateRandomCapsules(100'000, -50.0f, 50.0f, 4.0f, 1.0f, seed);
     auto rays = generateRandomRays(100'000, -60.0f, 60.0f, seed + 1);
 
@@ -116,8 +113,7 @@ TEST_CASE("Raycast performance: Capsule", "[Raycast][Benchmark][Capsule]")
 
 TEST_CASE("Raycast performance: Polygon", "[Raycast][Benchmark][Polygon]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
-    microseconds elapsed;
+    const auto seed = c2d::test::benchmarkSeed;
     auto polygons = generateRandomRectangles(100'000, -50.0f, 50.0f, 0.5f, seed);
     auto rays = generateRandomRays(100'000, -60.0f, 60.0f, seed + 1);
 

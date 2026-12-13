@@ -10,6 +10,7 @@ project(colli2de
 option(C2D_ENABLE_LTO "Enable Link Time Optimization (LTO) / Interprocedural Optimization (IPO)" OFF)
 option(C2D_USE_CEREAL "Enable Cereal serialization support" OFF)
 option(C2D_UNIT_TESTS "Build unit tests" ON)
+option(C2D_BOX2D_REFERENCE_BENCHMARKS "Build Box2D reference benchmarks (fetches Box2D)" OFF)
 
 # static link
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")

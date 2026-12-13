@@ -12,15 +12,13 @@ for encoding in ['utf-8', 'cp1252', 'cp850', 'latin-1']:
         with open(data_file, 'r', encoding=encoding) as f:
             for line in f:
                 parts = line.rstrip('\n\r').split('\t')
-                if len(parts) < 8:
+                if len(parts) < 9:
                     continue
                 idx = int(parts[0])
-                fb = parts[1]
                 name = parts[2]
-                status, thr, avg, minv, maxv = parts[3], parts[4], parts[5], parts[6], parts[7]
                 if idx not in data:
                     data[idx] = {}
-                data[idx][name] = [status, thr, avg, minv, maxv]
+                data[idx][name] = parts[3:9]
         break
     except (UnicodeDecodeError, ValueError):
         data = {}
@@ -38,7 +36,8 @@ for encoding in ['utf-8', 'cp1252', 'cp850', 'latin-1']:
         continue
 
 # Headers
-headers = ['File', 'Benchmark Name', 'Status', 'Threshold (ms)', 'Avg (ms)', 'Min (ms)', 'Max (ms)']
+headers = ['File', 'Benchmark Name', 'Status', 'Threshold (ms)', 'Median (ms)', 'Avg (ms)', 'Min (ms)', 'Max (ms)']
+value_count = len(headers) - 2
 widths = [max(4, len(h)) for h in headers]
 
 # Compute widths
@@ -68,11 +67,10 @@ for name in names:
     diff_pct = float('inf')  # Default to infinity if can't calculate
     if 1 in data and name in data[1] and 2 in data and name in data[2]:
         try:
-            avg1 = float(data[1][name][2])  # avg is at index 2
-            avg2 = float(data[2][name][2])
-            if avg1 > 0:
-                # Calculate percentage difference: ((avg2 - avg1) / avg1) * 100
-                diff_pct = ((avg2 - avg1) / avg1) * 100
+            median1 = float(data[1][name][2])  # median is at index 2
+            median2 = float(data[2][name][2])
+            if median1 > 0:
+                diff_pct = ((median2 - median1) / median1) * 100
         except (ValueError, ZeroDivisionError):
             pass
     name_diffs.append((name, diff_pct))
@@ -87,7 +85,7 @@ for name in sorted_names:
     for i in range(1, n_files + 1):
         row = [str(i).ljust(widths[0]), name.ljust(widths[1])]
         if i in data and name in data[i]:
-            row.extend([data[i][name][k].ljust(widths[2+k]) for k in range(5)])
+            row.extend([data[i][name][k].ljust(widths[2+k]) for k in range(value_count)])
         else:
-            row.extend([''.ljust(widths[2+k]) for k in range(5)])
+            row.extend([''.ljust(widths[2+k]) for k in range(value_count)])
         print(' | '.join(row))

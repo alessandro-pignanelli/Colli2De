@@ -14,7 +14,7 @@ using namespace std::chrono;
 
 TEST_CASE("Registry | Bullet raycast", "[Registry][Benchmark][Raycast][Bullet]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
+    const auto seed = c2d::test::benchmarkSeed;
     auto circles = generateRandomCircles(100'000, -50.0f, 50.0f, 1.0f, seed);
     auto translations = generateRandomTranslations(100'000, -5.0f, 5.0f, seed + 1);
     Ray ray{{0.0f, -60.0f}, {0.0f, 60.0f}};

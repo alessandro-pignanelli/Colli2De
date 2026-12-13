@@ -14,8 +14,7 @@ using namespace std::chrono;
 
 TEST_CASE("Sweep performance: Circle vs Circle", "[Sweep][Benchmark][Circle]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
-    microseconds elapsed;
+    const auto seed = c2d::test::benchmarkSeed;
     auto moving = generateRandomCircles(100'000, -50.0f, 50.0f, 1.0f, seed);
     auto targets = generateRandomCircles(100'000, -50.0f, 50.0f, 1.0f, seed + 1);
     auto translations = generateRandomTranslations(100'000, -5.0f, 5.0f, seed + 2);
@@ -51,8 +50,7 @@ TEST_CASE("Sweep performance: Circle vs Circle", "[Sweep][Benchmark][Circle]")
 
 TEST_CASE("Sweep performance: Polygon vs Polygon", "[Sweep][Benchmark][Polygon]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
-    microseconds elapsed;
+    const auto seed = c2d::test::benchmarkSeed;
     auto moving = generateRandomRectangles(100'000, -50.0f, 50.0f, 0.5f, seed);
     auto targets = generateRandomRectangles(100'000, -50.0f, 50.0f, 0.5f, seed + 1);
     auto translations = generateRandomTranslations(100'000, -5.0f, 5.0f, seed + 2);

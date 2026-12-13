@@ -16,8 +16,7 @@ using namespace std::chrono;
 
 TEST_CASE("Collision performance: Circle vs Circle", "[collision][Benchmark][Circle]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
-    microseconds elapsed;
+    const auto seed = c2d::test::benchmarkSeed;
     auto circlesA = generateRandomCircles(100'000, -50.0f, 50.0f, 1.0f, seed);
     auto circlesB = generateRandomCircles(100'000, -50.0f, 50.0f, 1.0f, seed + 1);
     Transform t{Vec2{0.0f, 0.0f}, 0.0f};
@@ -45,8 +44,7 @@ TEST_CASE("Collision performance: Circle vs Circle", "[collision][Benchmark][Cir
 
 TEST_CASE("Collision performance: Segment vs Segment", "[collision][Benchmark][Segment]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
-    microseconds elapsed;
+    const auto seed = c2d::test::benchmarkSeed;
     auto segA = generateRandomSegments(100'000, -50.0f, 50.0f, 1.0f, seed);
     auto segB = generateRandomSegments(100'000, -50.0f, 50.0f, 1.0f, seed + 1);
     Transform t{Vec2{0.0f, 0.0f}, 0.0f};
@@ -74,8 +72,7 @@ TEST_CASE("Collision performance: Segment vs Segment", "[collision][Benchmark][S
 
 TEST_CASE("Collision performance: Capsule vs Capsule", "[collision][Benchmark][Capsule]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
-    microseconds elapsed;
+    const auto seed = c2d::test::benchmarkSeed;
     auto capA = generateRandomCapsules(100'000, -50.0f, 50.0f, 1.0f, 0.5f, seed);
     auto capB = generateRandomCapsules(100'000, -50.0f, 50.0f, 1.0f, 0.5f, seed + 1);
     Transform t{Vec2{0.0f, 0.0f}, 0.0f};
@@ -103,8 +100,7 @@ TEST_CASE("Collision performance: Capsule vs Capsule", "[collision][Benchmark][C
 
 TEST_CASE("Collision performance: Polygon vs Polygon", "[collision][Benchmark][Polygon]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
-    microseconds elapsed;
+    const auto seed = c2d::test::benchmarkSeed;
     auto polyA = generateRandomRectangles(100'000, -50.0f, 50.0f, 0.5f, seed);
     auto polyB = generateRandomRectangles(100'000, -50.0f, 50.0f, 0.5f, seed + 1);
     Transform t{Vec2{0.0f, 0.0f}, 0.0f};

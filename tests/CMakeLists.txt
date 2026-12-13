@@ -53,3 +53,8 @@ target_include_directories(Colli2DeTests
 )
 
 add_test(NAME Colli2DeTests COMMAND Colli2DeTests)
+
+if (C2D_BOX2D_REFERENCE_BENCHMARKS)
+    message(STATUS "Building Box2D reference benchmarks")
+    add_subdirectory(box2d_reference)
+endif()

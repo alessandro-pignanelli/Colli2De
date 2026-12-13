@@ -18,8 +18,7 @@ using RaycastInfo = DynamicBVH<uint32_t>::RaycastInfo;
 
 TEST_CASE("DynamicBVH | Bulk insertion", "[DynamicBVH][Benchmark][Insert]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
-    microseconds elapsed;
+    const auto seed = c2d::test::benchmarkSeed;
     std::vector<AABB> aabbs = generateRandomAABBs(100'000, 0.0f, 100.0f, 2.0f, seed);
 
     BENCHMARK_FUNCTION("DynamicBVH | Insert 10k proxies",
@@ -45,8 +44,7 @@ TEST_CASE("DynamicBVH | Bulk insertion", "[DynamicBVH][Benchmark][Insert]")
 
 TEST_CASE("DynamicBVH | Moving proxies", "[DynamicBVH][Benchmark][Move]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
-    microseconds elapsed;
+    const auto seed = c2d::test::benchmarkSeed;
     std::vector<AABB> aabbs = generateRandomAABBs(100'000, 0.0f, 100.0f, 2.0f, seed);
 
     DynamicBVH<uint32_t> bvh;
@@ -96,8 +94,7 @@ TEST_CASE("DynamicBVH | Moving proxies", "[DynamicBVH][Benchmark][Move]")
 
 TEST_CASE("DynamicBVH | Broad-phase AABB query", "[DynamicBVH][Benchmark][Query]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
-    microseconds elapsed;
+    const auto seed = c2d::test::benchmarkSeed;
     std::vector<AABB> aabbs = generateRandomAABBs(100'000, 0.0f, 100.0f, 2.0f, seed);
     AABB query{Vec2{20, 0}, Vec2{50, 4}};
 
@@ -134,7 +131,7 @@ TEST_CASE("DynamicBVH | Broad-phase AABB query", "[DynamicBVH][Benchmark][Query]
         float y = static_cast<float>(i % 50);
         queries.emplace_back(Vec2{x, y}, Vec2{x + 1.0f, y + 1.0f});
     }
-    std::shuffle(queries.begin(), queries.end(), std::mt19937{std::random_device{}()});
+    std::shuffle(queries.begin(), queries.end(), std::mt19937{c2d::test::benchmarkSeed});
 
     BENCHMARK_FUNCTION("DynamicBVH | 10k Queries 100k proxies",
                        150ms,
@@ -149,8 +146,7 @@ TEST_CASE("DynamicBVH | Broad-phase AABB query", "[DynamicBVH][Benchmark][Query]
 
 TEST_CASE("DynamicBVH | Piercing raycast", "[DynamicBVH][Benchmark][Raycast]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
-    microseconds elapsed;
+    const auto seed = c2d::test::benchmarkSeed;
     std::vector<AABB> aabbs = generateRandomAABBs(100'000, 0.0f, 100.0f, 2.0f, seed);
     Ray ray{Vec2{0, 0.5f}, Vec2{100, 34.5f}};
 
@@ -183,8 +179,7 @@ TEST_CASE("DynamicBVH | Piercing raycast", "[DynamicBVH][Benchmark][Raycast]")
 
 TEST_CASE("DynamicBVH | First hit raycast", "[DynamicBVH][Benchmark][Raycast]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
-    microseconds elapsed;
+    const auto seed = c2d::test::benchmarkSeed;
     std::vector<AABB> aabbs = generateRandomAABBs(100'000, 0.0f, 100.0f, 2.0f, seed);
     Ray ray{Vec2{0, 0.5f}, Vec2{100, 34.5f}};
 
@@ -216,8 +211,7 @@ TEST_CASE("DynamicBVH | First hit raycast", "[DynamicBVH][Benchmark][Raycast]")
 TEST_CASE("DynamicBVH | BroadPhaseCollisions benchmark (10k random proxies)",
           "[DynamicBVH][BroadPhaseCollisions][AllPairs][Benchmark]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
-    microseconds elapsed;
+    const auto seed = c2d::test::benchmarkSeed;
     std::vector<AABB> aabbs = generateRandomAABBs(100'000, 0.0f, 1000.0f, 3.0f, seed);
 
     DynamicBVH<uint32_t> bvh;

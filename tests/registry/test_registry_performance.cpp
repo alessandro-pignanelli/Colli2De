@@ -14,7 +14,7 @@ using namespace std::chrono;
 
 TEST_CASE("Registry | Bulk insertion", "[Registry][Benchmark][Insert]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
+    const auto seed = c2d::test::benchmarkSeed;
     std::vector<Circle> circles = generateRandomCircles(100'000, -50.0f, 50.0f, 1.0f, seed);
     std::vector<Transform> transforms;
     transforms.reserve(100'000);
@@ -54,7 +54,7 @@ TEST_CASE("Registry | Bulk insertion", "[Registry][Benchmark][Insert]")
 
 TEST_CASE("Registry | Move entities", "[Registry][Benchmark][Move]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
+    const auto seed = c2d::test::benchmarkSeed;
     std::vector<Circle> circles = generateRandomCircles(100'000, -200.0f, 200.0f, 1.0f, seed);
     std::vector<Vec2> translations = generateRandomTranslations(100'000, -4.0f, 4.0f, seed + 1);
 
@@ -113,7 +113,7 @@ TEST_CASE("Registry | Move entities", "[Registry][Benchmark][Move]")
 
 TEST_CASE("Registry | Collision query dynamic", "[Registry][Query][AllPairs][Benchmark]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
+    const auto seed = c2d::test::benchmarkSeed;
     std::vector<Circle> circles = generateRandomCircles(100'000, -1920.0f, 3840.0f, 12.0f, seed);
     Registry<uint32_t, PartitioningMethod::Grid> reg;
     for (uint32_t i = 0; i < 1'000; ++i)
@@ -163,7 +163,7 @@ TEST_CASE("Registry | Collision query dynamic", "[Registry][Query][AllPairs][Ben
 
 TEST_CASE("Registry | Collision query bullets", "[Registry][Query][AllPairs][Benchmark]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
+    const auto seed = c2d::test::benchmarkSeed;
     std::vector<Circle> circles = generateRandomCircles(100'000, -1920.0f, 3840.0f, 12.0f, seed);
     Registry<uint32_t, PartitioningMethod::Grid> reg;
     for (uint32_t i = 0; i < 1'000; ++i)
@@ -205,7 +205,7 @@ TEST_CASE("Registry | Collision query bullets", "[Registry][Query][AllPairs][Ben
 
 TEST_CASE("Registry | Single collisions query", "[Registry][Query][AllPairs][Benchmark]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
+    const auto seed = c2d::test::benchmarkSeed;
     std::vector<Circle> circles = generateRandomCircles(100'000, -1920.0f, 3840.0f, 12.0f, seed);
     Registry<uint32_t, PartitioningMethod::Grid> reg;
     for (uint32_t i = 0; i < 1'000; ++i)

@@ -135,7 +135,7 @@ TEST_CASE("DynamicBVH | balance with 100k proxies", "[DynamicBVH][Stress][Balanc
 
 TEST_CASE("DynamicBVH | balance with 10k proxies", "[DynamicBVH][Stress][Balance]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
+    const auto seed = c2d::test::benchmarkSeed;
     constexpr float regionMin = 0.0f, regionMax = 10'000.0f, size = 1.0f;
 
     // Deterministic random AABBs

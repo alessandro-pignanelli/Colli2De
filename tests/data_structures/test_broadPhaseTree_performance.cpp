@@ -18,8 +18,7 @@ using BPTRaycastInfo = RaycastInfo<uint32_t>;
 
 TEST_CASE("BroadPhaseTree | Bulk insertion", "[BroadPhaseTree][Benchmark][Insert]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
-    microseconds elapsed;
+    const auto seed = c2d::test::benchmarkSeed;
     std::vector<AABB> aabbs = generateRandomAABBs(100'000, 0.0f, 100.0f, 2.0f, seed);
 
     BENCHMARK_FUNCTION("BroadPhaseTree | Insert 10k proxies",
@@ -45,8 +44,7 @@ TEST_CASE("BroadPhaseTree | Bulk insertion", "[BroadPhaseTree][Benchmark][Insert
 
 TEST_CASE("BroadPhaseTree | Moving proxies", "[BroadPhaseTree][Benchmark][Move]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
-    microseconds elapsed;
+    const auto seed = c2d::test::benchmarkSeed;
     std::vector<AABB> aabbs = generateRandomAABBs(100'000, -100.0f, 100.0f, 2.0f, seed);
 
     BroadPhaseTree<uint32_t> tree;
@@ -91,7 +89,7 @@ TEST_CASE("BroadPhaseTree | Moving proxies", "[BroadPhaseTree][Benchmark][Move]"
 
 TEST_CASE("BroadPhaseTree | Broad-phase AABB query", "[BroadPhaseTree][Benchmark][Query]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
+    const auto seed = c2d::test::benchmarkSeed;
     std::vector<AABB> aabbs = generateRandomAABBs(100'000, 0.0f, 100.0f, 2.0f, seed);
     AABB query{Vec2{20, 0}, Vec2{50, 4}};
 
@@ -128,7 +126,7 @@ TEST_CASE("BroadPhaseTree | Broad-phase AABB query", "[BroadPhaseTree][Benchmark
         float y = static_cast<float>(i % 50);
         queries.emplace_back(AABB{Vec2{x, y}, Vec2{x + 1.0f, y + 1.0f}}, ~0ull);
     }
-    std::shuffle(queries.begin(), queries.end(), std::mt19937{std::random_device{}()});
+    std::shuffle(queries.begin(), queries.end(), std::mt19937{c2d::test::benchmarkSeed});
 
     BENCHMARK_FUNCTION("BroadPhaseTree | 10k Queries 100k proxies",
                        15ms,
@@ -138,7 +136,7 @@ TEST_CASE("BroadPhaseTree | Broad-phase AABB query", "[BroadPhaseTree][Benchmark
                            for (const auto& query : queries)
                            {
                                std::vector<uint32_t> foundIds;
-                               tree.query(query.first, foundIds);
+                               treeLargeQuery.query(query.first, foundIds);
                                totalHits += foundIds.size();
                            }
                            return totalHits;
@@ -149,15 +147,15 @@ TEST_CASE("BroadPhaseTree | Broad-phase AABB query", "[BroadPhaseTree][Benchmark
                        [&]()
                        {
                            uint32_t totalHits = 0;
-                           tree.batchQuery(queries, [&totalHits](size_t, auto hits) { totalHits += hits.size(); });
+                           treeLargeQuery.batchQuery(queries,
+                                                     [&totalHits](size_t, auto& hits) { totalHits += hits.size(); });
                            return totalHits;
                        });
 }
 
 TEST_CASE("BroadPhaseTree | Piercing raycast", "[BroadPhaseTree][Benchmark][Raycast]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
-    microseconds elapsed;
+    const auto seed = c2d::test::benchmarkSeed;
     std::vector<AABB> aabbs = generateRandomAABBs(100'000, 0.0f, 100.0f, 2.0f, seed);
     Ray ray{Vec2{0, 0.5f}, Vec2{100, 34.5f}};
 
@@ -191,8 +189,7 @@ TEST_CASE("BroadPhaseTree | Piercing raycast", "[BroadPhaseTree][Benchmark][Rayc
 TEST_CASE("BroadPhaseTree | BroadPhaseCollisions benchmark",
           "[BroadPhaseTree][BroadPhaseCollisions][AllPairs][Benchmark]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
-    microseconds elapsed;
+    const auto seed = c2d::test::benchmarkSeed;
     std::vector<AABB> aabbs = generateRandomAABBs(100'000, 0.0f, 1000.0f, 3.0f, seed);
 
     BroadPhaseTree<uint32_t> tree;

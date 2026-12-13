@@ -15,8 +15,7 @@ using namespace std::chrono;
 
 TEST_CASE("Sweep raycast performance: Circle", "[Sweep][Benchmark][Raycast]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
-    microseconds elapsed;
+    const auto seed = c2d::test::benchmarkSeed;
     auto circles = generateRandomCircles(100'000, -50.0f, 50.0f, 1.0f, seed);
     auto translations = generateRandomTranslations(100'000, -5.0f, 5.0f, seed + 1);
     auto rays = generateRandomRays(100'000, -60.0f, 60.0f, seed + 2);
@@ -50,8 +49,7 @@ TEST_CASE("Sweep raycast performance: Circle", "[Sweep][Benchmark][Raycast]")
 
 TEST_CASE("Sweep raycast performance: Polygon", "[SweepRaycast][Benchmark][Polygon]")
 {
-    const auto seed = Catch::getCurrentContext().getConfig()->rngSeed();
-    microseconds elapsed;
+    const auto seed = c2d::test::benchmarkSeed;
     auto polygons = generateRandomRectangles(100'000, -50.0f, 50.0f, 0.5f, seed);
     auto rays = generateRandomRays(100'000, -60.0f, 60.0f, seed + 1);
     auto translations = generateRandomTranslations(100'000, -5.0f, 5.0f, seed + 2);
