@@ -74,14 +74,19 @@ struct RaycastHit
         return !(*this == other);
     }
 
+    // Ordered by intersection times, then by id so distinct hits at the same times are not equivalent
     bool operator<(const RaycastHit<IdType>& other) const
     {
-        return entryTime < other.entryTime || (entryTime == other.entryTime && exitTime < other.exitTime);
+        if (entryTime != other.entryTime)
+            return entryTime < other.entryTime;
+        if (exitTime != other.exitTime)
+            return exitTime < other.exitTime;
+        return id < other.id;
     }
 
     bool operator>(const RaycastHit<IdType>& other) const
     {
-        return entryTime > other.entryTime || (entryTime == other.entryTime && exitTime > other.exitTime);
+        return other < *this;
     }
 
     bool operator<=(const RaycastHit<IdType>& other) const

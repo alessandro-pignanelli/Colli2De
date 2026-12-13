@@ -4,6 +4,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
+#include <set>
 
 using namespace c2d;
 using namespace Catch;
@@ -59,4 +60,16 @@ TEST_CASE("DynamicBVH | raycastFirstHit detects grazing rays", "[DynamicBVH][Adv
     CHECK(hit2->exit.y == Approx(2.0f));
     CHECK(hit2->entryTime == Approx(0.0f).margin(0.001f));
     CHECK(hit2->exitTime == Approx(1.0f));
+}
+
+TEST_CASE("DynamicBVH | piercing raycast keeps proxies with identical intersection times", "[DynamicBVH][Raycast]")
+{
+    DynamicBVH<uint32_t> bvh;
+    for (uint32_t id = 0; id < 4; ++id)
+        bvh.addProxy(id, AABB{{-2.0f, -2.0f}, {2.0f, 2.0f}});
+
+    std::set<DynamicBVH<uint32_t>::RaycastInfo> hits;
+    bvh.piercingRaycast(Ray{{-1.0f, 0.0f}, {1.0f, 0.0f}}, hits);
+
+    CHECK(hits.size() == 4);
 }

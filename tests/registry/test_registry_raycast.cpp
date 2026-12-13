@@ -123,3 +123,23 @@ TEST_CASE("Registry bullet rayCast miss when path does not cross ray", "[Registr
     CHECK(hits.empty());
     CHECK_FALSE(registry.firstHitRayCast(ray));
 }
+
+TEST_CASE("Registry rayCast keeps hits with identical intersection times", "[Registry][Raycast]")
+{
+    Registry<int> reg;
+    for (int id = 1; id <= 3; ++id)
+    {
+        reg.createEntity(id, BodyType::Static, Transform({0.0f, 0.0f}));
+        reg.addShape(id, makeRectangle({0.0f, 0.0f}, 4.0f, 4.0f));
+    }
+
+    // The ray starts and ends inside every shape: all of them are hit from time 0 to time 1
+    const Ray ray{{-1.0f, 0.0f}, {1.0f, 0.0f}};
+
+    const auto hits = reg.rayCast(ray);
+    CHECK(hits.size() == 3);
+
+    const auto hit = reg.firstHitRayCast(ray);
+    REQUIRE(hit.has_value());
+    CHECK(hit->entryTime == 0.0f);
+}
