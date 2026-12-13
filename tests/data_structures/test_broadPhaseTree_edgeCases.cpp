@@ -117,3 +117,60 @@ TEST_CASE("BroadPhaseTree | moving diagonally across cells leaves nothing behind
     tree.findAllCollisions([&](uint32_t, uint32_t) { ++pairCount; });
     CHECK(pairCount == 0);
 }
+
+TEST_CASE("BroadPhaseTree | first hit raycast finds hits in later cells closer than a far hit of an earlier cell",
+          "[BroadPhaseTree][FirstHitRaycast]")
+{
+    BroadPhaseTree<uint32_t> tree(10);
+
+    // The ray rises slowly: it only reaches the wide box (which also overlaps the first cell) in the third cell,
+    // while the narrow box of the second cell is hit earlier
+    tree.addProxy(1, {Vec2{5.0f, 6.0f}, Vec2{28.0f, 20.0f}});
+    tree.addProxy(2, {Vec2{14.0f, 0.0f}, Vec2{16.0f, 9.0f}});
+    const Ray ray{Vec2{0.0f, 1.0f}, Vec2{40.0f, 9.0f}};
+
+    const auto hit = tree.firstHitRaycast(ray);
+    REQUIRE(hit.has_value());
+    CHECK(hit->id == 2);
+    CHECK(hit->entryTime == Approx(14.0f / 40.0f));
+
+    // Times of infinite rays are measured along their direction, as in a single BVH
+    const auto infiniteHit = tree.firstHitRaycast(InfiniteRay{Vec2{0.0f, 1.0f}, Vec2{1.0f, 0.2f}});
+    REQUIRE(infiniteHit.has_value());
+    CHECK(infiniteHit->id == 2);
+    CHECK(infiniteHit->entryTime == Approx(14.0f));
+
+    // Stopping at the first cell with a hit trades this case for speed
+    const auto firstCellHit = tree.firstHitRaycast(ray, ~0ull, FirstHitPrecision::FirstCell);
+    REQUIRE(firstCellHit.has_value());
+    CHECK(firstCellHit->id == 1);
+}
+
+TEST_CASE("BroadPhaseTree | exact first hit raycast matches a single BVH", "[BroadPhaseTree][FirstHitRaycast]")
+{
+    BroadPhaseTree<uint32_t> grid(8);
+    DynamicBVH<uint32_t> bvh;
+    uint32_t state = 12345;
+    const auto next = [&state](float low, float high)
+    {
+        state = state * 1664525u + 1013904223u;
+        return low + (high - low) * static_cast<float>(state >> 8) / static_cast<float>(1u << 24);
+    };
+    for (uint32_t id = 0; id < 500; ++id)
+    {
+        const Vec2 min{next(-60.0f, 60.0f), next(-60.0f, 60.0f)};
+        const AABB box{min, min + Vec2{next(0.5f, 20.0f), next(0.5f, 20.0f)}};
+        grid.addProxy(id, box);
+        bvh.addProxy(id, box);
+    }
+
+    for (int i = 0; i < 500; ++i)
+    {
+        const Ray ray{Vec2{next(-80.0f, 80.0f), next(-80.0f, 80.0f)}, Vec2{next(-80.0f, 80.0f), next(-80.0f, 80.0f)}};
+        const auto gridHit = grid.firstHitRaycast(ray);
+        const auto bvhHit = bvh.firstHitRaycast(ray);
+        REQUIRE(gridHit.has_value() == bvhHit.has_value());
+        if (gridHit)
+            CHECK(gridHit->entryTime == bvhHit->entryTime);
+    }
+}

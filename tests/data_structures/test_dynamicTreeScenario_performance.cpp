@@ -6,6 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>
+#include <type_traits>
 #include <vector>
 
 using namespace c2d;
@@ -91,12 +92,12 @@ size_t runBoxQueries(const Tree& tree, const DynamicTreeScenario& scenario)
     return hitCount;
 }
 
-template <typename Tree>
-size_t runClosestRaycasts(const Tree& tree, const DynamicTreeScenario& scenario)
+template <typename Tree, typename... Options>
+size_t runClosestRaycasts(const Tree& tree, const DynamicTreeScenario& scenario, Options... options)
 {
     size_t hitCount = 0;
     for (const Segment2& ray : scenario.rays)
-        hitCount += tree.firstHitRaycast(toRay(ray)).has_value() ? 1 : 0;
+        hitCount += tree.firstHitRaycast(toRay(ray), options...).has_value() ? 1 : 0;
     return hitCount;
 }
 
@@ -163,6 +164,14 @@ void runTreeScenarioBenchmarks(const std::string& prefix,
     BENCHMARK_FUNCTION(std::format("{} | 1k closest-hit raycasts on {}", prefix, sizeLabel),
                        buildThreshold / 10,
                        [&]() { return runClosestRaycasts(populated.tree, scenario); });
+
+    if constexpr (std::is_same_v<Tree, BroadPhaseTree<uint32_t>>)
+    {
+        BENCHMARK_FUNCTION(
+            std::format("{} | 1k closest-hit raycasts stopping at the first cell hit on {}", prefix, sizeLabel),
+            buildThreshold / 10,
+            [&]() { return runClosestRaycasts(populated.tree, scenario, ~0ull, FirstHitPrecision::FirstCell); });
+    }
 
     BENCHMARK_FUNCTION(std::format("{} | 1k piercing raycasts on {}", prefix, sizeLabel),
                        buildThreshold / 3,

@@ -154,12 +154,16 @@ class DynamicBVH
     template <typename Callback>
     void findAllCollisions(const DynamicBVH<IdType>& other, Callback&& callback) const;
 
-    // Finite raycast queries
-    std::optional<RaycastInfo> firstHitRaycast(Ray ray, BitMaskType maskBits = ~0ull) const;
+    // Finite raycast queries. The first hit ignores boxes entered at maxTime or later
+    std::optional<RaycastInfo> firstHitRaycast(Ray ray,
+                                               BitMaskType maskBits = ~0ull,
+                                               float maxTime = std::numeric_limits<float>::max()) const;
     void piercingRaycast(Ray ray, std::set<RaycastInfo>& hits, BitMaskType maskBits = ~0ull) const;
 
     // Infinite raycast queries
-    std::optional<RaycastInfo> firstHitRaycast(InfiniteRay ray, BitMaskType maskBits = ~0ull) const;
+    std::optional<RaycastInfo> firstHitRaycast(InfiniteRay ray,
+                                               BitMaskType maskBits = ~0ull,
+                                               float maxTime = std::numeric_limits<float>::max()) const;
     void piercingRaycast(InfiniteRay ray, std::set<RaycastInfo>& hits, BitMaskType maskBits = ~0ull) const;
 
     // Reports every proxy whose box is hit by the ray before maxTime, as callback(id, boxEntryTime). The callback
@@ -214,7 +218,7 @@ class DynamicBVH
     void traverse(BitMaskType maskBits, VisitNode&& visitNode) const;
 
     template <typename RayType>
-    std::optional<RaycastInfo> firstHitRaycastImpl(RayType ray, BitMaskType maskBits) const;
+    std::optional<RaycastInfo> firstHitRaycastImpl(RayType ray, BitMaskType maskBits, float maxTime) const;
     template <typename RayType>
     void piercingRaycastImpl(RayType ray, std::set<RaycastInfo>& hits, BitMaskType maskBits) const;
 
@@ -1003,10 +1007,10 @@ void DynamicBVH<IdType>::piercingRaycastImpl(RayType ray, std::set<RaycastInfo>&
 template <typename IdType>
 template <typename RayType>
 std::optional<typename DynamicBVH<IdType>::RaycastInfo> DynamicBVH<IdType>::firstHitRaycastImpl(
-    RayType ray, BitMaskType maskBits) const
+    RayType ray, BitMaskType maskBits, float maxTime) const
 {
     std::optional<RaycastInfo> firstHit;
-    float firstHitTime = std::numeric_limits<float>::max();
+    float firstHitTime = maxTime;
 
     const PrecomputedRay precomputedRay(ray);
     traverse(maskBits,
@@ -1058,9 +1062,10 @@ void DynamicBVH<IdType>::piercingRaycast(Ray ray, std::set<RaycastInfo>& hits, B
 
 template <typename IdType>
 std::optional<typename DynamicBVH<IdType>::RaycastInfo> DynamicBVH<IdType>::firstHitRaycast(Ray ray,
-                                                                                            BitMaskType maskBits) const
+                                                                                            BitMaskType maskBits,
+                                                                                            float maxTime) const
 {
-    return firstHitRaycastImpl(ray, maskBits);
+    return firstHitRaycastImpl(ray, maskBits, maxTime);
 }
 
 template <typename IdType>
@@ -1071,9 +1076,10 @@ void DynamicBVH<IdType>::piercingRaycast(InfiniteRay ray, std::set<RaycastInfo>&
 
 template <typename IdType>
 std::optional<typename DynamicBVH<IdType>::RaycastInfo> DynamicBVH<IdType>::firstHitRaycast(InfiniteRay ray,
-                                                                                            BitMaskType maskBits) const
+                                                                                            BitMaskType maskBits,
+                                                                                            float maxTime) const
 {
-    return firstHitRaycastImpl(ray, maskBits);
+    return firstHitRaycastImpl(ray, maskBits, maxTime);
 }
 
 template <typename IdType>

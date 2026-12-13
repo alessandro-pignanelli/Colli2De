@@ -103,6 +103,16 @@ void forEachCell(c2d::AABB boundingBox, int32_t cellSize, Callback&& callback)
 
 } // namespace
 
+// How a grid finds the closest box hit by a ray
+enum class FirstHitPrecision
+{
+    // The closest hit along the whole ray
+    Exact,
+    // The closest hit among the proxies of the first cell crossed with any hit. Faster on dense grids, but a box of
+    // that cell hit further along the ray hides any closer box of the following cells
+    FirstCell,
+};
+
 // Handles of a proxy in the BVH of each cell it overlaps, sorted by cell. Most proxies overlap very few cells, so a
 // flat vector beats a node based map, and moving a proxy across cells reuses its storage instead of allocating.
 class CellHandles
@@ -198,9 +208,11 @@ class BroadPhaseTree
     void findAllCollisions(const BroadPhaseTree<IdType>& other, Callback&& callback) const;
 
     // Raycast queries
-    std::optional<RaycastInfo<IdType>> firstHitRaycast(Ray ray, BitMaskType maskBits = ~0ull) const;
+    std::optional<RaycastInfo<IdType>> firstHitRaycast(
+        Ray ray, BitMaskType maskBits = ~0ull, FirstHitPrecision precision = FirstHitPrecision::Exact) const;
     void piercingRaycast(Ray ray, std::set<RaycastInfo<IdType>>& hits, BitMaskType maskBits = ~0ull) const;
-    std::optional<RaycastInfo<IdType>> firstHitRaycast(InfiniteRay ray, BitMaskType maskBits = ~0ull) const;
+    std::optional<RaycastInfo<IdType>> firstHitRaycast(
+        InfiniteRay ray, BitMaskType maskBits = ~0ull, FirstHitPrecision precision = FirstHitPrecision::Exact) const;
     void piercingRaycast(InfiniteRay ray, std::set<RaycastInfo<IdType>>& hits, BitMaskType maskBits = ~0ull) const;
 
     // Reports every proxy whose box is hit by the ray, as callback(id, boxEntryTime), walking the grid cells in ray
@@ -245,6 +257,13 @@ class BroadPhaseTree
     template <typename OnCell>
     void forEachCellOnSegment(Ray segment, OnCell&& onCell) const;
     Ray toSegment(InfiniteRay ray) const;
+    // The segment whose cells to walk, and the direction the hit times of the ray are measured along
+    template <IsRay RayType>
+    std::pair<Ray, Vec2> segmentAndDirection(RayType ray) const;
+    template <IsRay RayType>
+    std::optional<RaycastInfo<IdType>> firstHitRaycastImpl(RayType ray,
+                                                           BitMaskType maskBits,
+                                                           FirstHitPrecision precision) const;
 
     struct Proxy
     {
@@ -563,25 +582,60 @@ Ray BroadPhaseTree<IdType>::toSegment(InfiniteRay ray) const
 }
 
 template <typename IdType>
-std::optional<RaycastInfo<IdType>> BroadPhaseTree<IdType>::firstHitRaycast(Ray ray, BitMaskType maskBits) const
+template <IsRay RayType>
+std::pair<Ray, Vec2> BroadPhaseTree<IdType>::segmentAndDirection(RayType ray) const
 {
+    if constexpr (std::is_same_v<RayType, Ray>)
+        return {ray, ray.end - ray.start};
+    else
+        return {toSegment(ray), ray.direction};
+}
+
+template <typename IdType>
+template <IsRay RayType>
+std::optional<RaycastInfo<IdType>> BroadPhaseTree<IdType>::firstHitRaycastImpl(RayType ray,
+                                                                               BitMaskType maskBits,
+                                                                               FirstHitPrecision precision) const
+{
+    const auto [segment, direction] = segmentAndDirection(ray);
+    const float inverseLengthSqr = 1.0f / direction.lengthSqr();
+
     std::optional<RaycastInfo<IdType>> firstHit;
-    forEachCellOnSegment(ray,
-                         [&](GridCell cell, Vec2)
+    forEachCellOnSegment(segment,
+                         [&](GridCell cell, Vec2 cellEntryPoint)
                          {
+                             // Boxes first hit in this cell or later ones are hit after the cell entry
+                             const float cellEntryTime = (cellEntryPoint - ray.start).dot(direction) * inverseLengthSqr;
+                             if (firstHit && cellEntryTime > firstHit->entryTime)
+                                 return false;
                              const auto regionIt = mRegions.find(cell);
                              if (regionIt == mRegions.end())
                                  return true;
-                             firstHit = mBvhs[regionIt->second].second.firstHitRaycast(ray, maskBits);
-                             return !firstHit.has_value();
+
+                             // Only a box entered before the best hit so far can replace it
+                             const float maxTime = firstHit ? firstHit->entryTime : std::numeric_limits<float>::max();
+                             const auto& bvh = mBvhs[regionIt->second].second;
+                             if (auto cellHit = bvh.firstHitRaycast(ray, maskBits, maxTime))
+                                 firstHit = cellHit;
+                             return precision == FirstHitPrecision::Exact || !firstHit;
                          });
     return firstHit;
 }
 
 template <typename IdType>
-std::optional<RaycastInfo<IdType>> BroadPhaseTree<IdType>::firstHitRaycast(InfiniteRay ray, BitMaskType maskBits) const
+std::optional<RaycastInfo<IdType>> BroadPhaseTree<IdType>::firstHitRaycast(Ray ray,
+                                                                           BitMaskType maskBits,
+                                                                           FirstHitPrecision precision) const
 {
-    return firstHitRaycast(toSegment(ray), maskBits);
+    return firstHitRaycastImpl(ray, maskBits, precision);
+}
+
+template <typename IdType>
+std::optional<RaycastInfo<IdType>> BroadPhaseTree<IdType>::firstHitRaycast(InfiniteRay ray,
+                                                                           BitMaskType maskBits,
+                                                                           FirstHitPrecision precision) const
+{
+    return firstHitRaycastImpl(ray, maskBits, precision);
 }
 
 template <typename IdType>
@@ -608,18 +662,7 @@ template <typename IdType>
 template <IsRay RayType, typename Callback>
 float BroadPhaseTree<IdType>::raycast(RayType ray, Callback&& callback, BitMaskType maskBits, float maxTime) const
 {
-    Ray segment;
-    Vec2 direction;
-    if constexpr (std::is_same_v<RayType, Ray>)
-    {
-        segment = ray;
-        direction = ray.end - ray.start;
-    }
-    else
-    {
-        segment = toSegment(ray);
-        direction = ray.direction;
-    }
+    const auto [segment, direction] = segmentAndDirection(ray);
     const float inverseLengthSqr = 1.0f / direction.lengthSqr();
 
     forEachCellOnSegment(segment,
