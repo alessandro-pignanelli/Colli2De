@@ -103,6 +103,69 @@ void forEachCell(c2d::AABB boundingBox, int32_t cellSize, Callback&& callback)
 
 } // namespace
 
+// Handles of a proxy in the BVH of each cell it overlaps, sorted by cell. Most proxies overlap very few cells, so a
+// flat vector beats a node based map, and moving a proxy across cells reuses its storage instead of allocating.
+class CellHandles
+{
+  public:
+    using value_type = std::pair<GridCell, NodeIndex>;
+    using const_iterator = std::vector<value_type>::const_iterator;
+
+    void emplace(GridCell cell, NodeIndex handle)
+    {
+        mHandles.emplace(lowerBound(cell), cell, handle);
+    }
+
+    const_iterator find(GridCell cell) const
+    {
+        const auto it = lowerBound(cell);
+        return it != mHandles.end() && it->first == cell ? it : mHandles.end();
+    }
+
+    NodeIndex at(GridCell cell) const
+    {
+        const auto it = find(cell);
+        C2D_DEBUG_ASSERT(it != mHandles.end());
+        return it->second;
+    }
+
+    void erase(const_iterator it)
+    {
+        mHandles.erase(it);
+    }
+
+    void clear()
+    {
+        mHandles.clear();
+    }
+
+    size_t size() const
+    {
+        return mHandles.size();
+    }
+
+    const_iterator begin() const
+    {
+        return mHandles.begin();
+    }
+
+    const_iterator end() const
+    {
+        return mHandles.end();
+    }
+
+    bool operator==(const CellHandles& other) const = default;
+
+  private:
+    std::vector<value_type> mHandles;
+
+    std::vector<value_type>::const_iterator lowerBound(GridCell cell) const
+    {
+        const auto isBefore = [](const value_type& entry, GridCell key) { return entry.first < key; };
+        return std::lower_bound(mHandles.begin(), mHandles.end(), cell, isBefore);
+    }
+};
+
 template <typename IdType>
 class BroadPhaseTree
 {
@@ -185,7 +248,7 @@ class BroadPhaseTree
 
     struct Proxy
     {
-        std::map<GridCell, NodeIndex> mBvhHandles;
+        CellHandles mBvhHandles;
         IdType mEntityId;
         AABB mBoundingBox;
         BitMaskType mCategoryBits; // For collision filtering
@@ -773,7 +836,12 @@ template <typename IdType>
 template <IsCerealArchive Archive>
 void BroadPhaseTree<IdType>::Proxy::serialize(Archive& archive)
 {
-    archive(mEntityId, mBoundingBox, mCategoryBits, mMaskBits, mBvhHandles);
+    // Archived as an ordered map, which cereal supports
+    std::map<GridCell, NodeIndex> bvhHandles(mBvhHandles.begin(), mBvhHandles.end());
+    archive(mEntityId, mBoundingBox, mCategoryBits, mMaskBits, bvhHandles);
+    mBvhHandles.clear();
+    for (const auto& [cell, handle] : bvhHandles)
+        mBvhHandles.emplace(cell, handle);
 }
 #endif
 
