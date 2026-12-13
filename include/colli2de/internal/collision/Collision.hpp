@@ -5,7 +5,6 @@
 #include <colli2de/Shapes.hpp>
 #include <colli2de/Transform.hpp>
 
-#include <functional>
 
 namespace c2d
 {
@@ -68,14 +67,18 @@ bool areColliding(const Polygon& polygon, Transform transformA, const Segment& s
 bool areColliding(const Segment& segment, Transform transformA, const Polygon& polygon, Transform transformB);
 
 // --- Sweep collision detection ---
-inline std::optional<float> sweepHelper(Transform startTransform,
-                                        Transform endTransform,
-                                        const std::function<bool(const Transform&)>& isColliding)
+inline Transform interpolate(Transform startTransform, Transform deltaTransform, float fraction)
 {
-    if (isColliding(startTransform))
-        return 0.0f;
+    return Transform(startTransform.translation + deltaTransform.translation * fraction,
+                     startTransform.rotation.angleRadians + deltaTransform.rotation.angleRadians * fraction);
+}
 
-    const Transform deltaTransform = endTransform - startTransform;
+// Callback signature: bool(float fraction), whether the shapes collide at that fraction of the motion
+template <typename IsCollidingAt>
+std::optional<float> sweepFractionHelper(IsCollidingAt&& isCollidingAt)
+{
+    if (isCollidingAt(0.0f))
+        return 0.0f;
 
     constexpr uint8_t coarseSteps = 8;
     constexpr uint8_t refinementSteps = 10;
@@ -85,98 +88,7 @@ inline std::optional<float> sweepHelper(Transform startTransform,
     for (uint8_t stepIndex = 1; stepIndex <= coarseSteps; ++stepIndex)
     {
         const float testFraction = static_cast<float>(stepIndex) / static_cast<float>(coarseSteps);
-
-        const Transform currentTransform(startTransform.translation + deltaTransform.translation * testFraction,
-                                         startTransform.rotation.angleRadians +
-                                             deltaTransform.rotation.angleRadians * testFraction);
-
-        if (isColliding(currentTransform))
-        {
-            fractionLower = static_cast<float>(stepIndex - 1) / static_cast<float>(coarseSteps);
-            fractionUpper = testFraction;
-            break;
-        }
-    }
-
-    // If no collision was found in the coarse steps, return no hit
-    if (fractionLower == 0.0f && fractionUpper == 1.0f)
-        return std::nullopt;
-
-    for (int32_t iteration = 0; iteration < refinementSteps; ++iteration)
-    {
-        const float midFraction = 0.5f * (fractionLower + fractionUpper);
-
-        const Transform currentTransform(startTransform.translation + deltaTransform.translation * midFraction,
-                                         startTransform.rotation.angleRadians +
-                                             deltaTransform.rotation.angleRadians * midFraction);
-
-        if (isColliding(currentTransform))
-            fractionUpper = midFraction;
-        else
-            fractionLower = midFraction;
-
-        // Stop if the precision is sufficient
-        if (fractionUpper - fractionLower < 1e-6f)
-            break;
-    }
-
-    return fractionUpper;
-}
-
-inline bool boolSweepHelper(Transform startTransform,
-                            Transform endTransform,
-                            const std::function<bool(const Transform&)>& isColliding)
-{
-    if (isColliding(startTransform))
-        return true;
-
-    const Transform deltaTransform = endTransform - startTransform;
-
-    constexpr uint8_t coarseSteps = 8;
-    for (uint8_t stepIndex = 1; stepIndex <= coarseSteps; ++stepIndex)
-    {
-        const float testFraction = static_cast<float>(stepIndex) / static_cast<float>(coarseSteps);
-
-        const Transform currentTransform(startTransform.translation + deltaTransform.translation * testFraction,
-                                         startTransform.rotation.angleRadians +
-                                             deltaTransform.rotation.angleRadians * testFraction);
-
-        if (isColliding(currentTransform))
-            return true;
-    }
-
-    return false;
-}
-
-inline std::optional<float> sweepHelper(Transform startTransform1,
-                                        Transform endTransform1,
-                                        Transform startTransform2,
-                                        Transform endTransform2,
-                                        const std::function<bool(const Transform&, const Transform&)>& areColliding)
-{
-    if (areColliding(startTransform1, startTransform2))
-        return 0.0f;
-
-    const Transform deltaTransform1 = endTransform1 - startTransform1;
-    const Transform deltaTransform2 = endTransform2 - startTransform2;
-
-    constexpr uint8_t coarseSteps = 8;
-    constexpr uint8_t refinementSteps = 10;
-    float fractionLower = 0.0f;
-    float fractionUpper = 1.0f;
-
-    for (uint8_t stepIndex = 1; stepIndex <= coarseSteps; ++stepIndex)
-    {
-        const float testFraction = static_cast<float>(stepIndex) / static_cast<float>(coarseSteps);
-
-        const auto currentTransform1 =
-            Transform(startTransform1.translation + deltaTransform1.translation * testFraction,
-                      startTransform1.rotation.angleRadians + deltaTransform1.rotation.angleRadians * testFraction);
-        const auto currentTransform2 =
-            Transform(startTransform2.translation + deltaTransform2.translation * testFraction,
-                      startTransform2.rotation.angleRadians + deltaTransform2.rotation.angleRadians * testFraction);
-
-        if (areColliding(currentTransform1, currentTransform2))
+        if (isCollidingAt(testFraction))
         {
             fractionLower = static_cast<float>(stepIndex - 1) / static_cast<float>(coarseSteps);
             fractionUpper = testFraction;
@@ -191,15 +103,7 @@ inline std::optional<float> sweepHelper(Transform startTransform1,
     for (uint8_t iteration = 0; iteration < refinementSteps; ++iteration)
     {
         const float midFraction = 0.5f * (fractionLower + fractionUpper);
-
-        const auto currentTransform1 =
-            Transform(startTransform1.translation + deltaTransform1.translation * midFraction,
-                      startTransform1.rotation.angleRadians + deltaTransform1.rotation.angleRadians * midFraction);
-        const auto currentTransform2 =
-            Transform(startTransform2.translation + deltaTransform2.translation * midFraction,
-                      startTransform2.rotation.angleRadians + deltaTransform2.rotation.angleRadians * midFraction);
-
-        if (areColliding(currentTransform1, currentTransform2))
+        if (isCollidingAt(midFraction))
             fractionUpper = midFraction;
         else
             fractionLower = midFraction;
@@ -212,35 +116,84 @@ inline std::optional<float> sweepHelper(Transform startTransform1,
     return fractionUpper;
 }
 
-inline bool boolSweepHelper(Transform startTransform1,
-                            Transform endTransform1,
-                            Transform startTransform2,
-                            Transform endTransform2,
-                            const std::function<bool(const Transform&, const Transform&)>& areColliding)
+// Callback signature: bool(float fraction), whether the shapes collide at that fraction of the motion
+template <typename IsCollidingAt>
+bool boolSweepFractionHelper(IsCollidingAt&& isCollidingAt)
 {
-    if (areColliding(startTransform1, startTransform2))
+    if (isCollidingAt(0.0f))
         return true;
-
-    const Transform deltaTransform1 = endTransform1 - startTransform1;
-    const Transform deltaTransform2 = endTransform2 - startTransform2;
 
     constexpr uint8_t coarseSteps = 8;
     for (uint8_t stepIndex = 1; stepIndex <= coarseSteps; ++stepIndex)
     {
-        const float testFraction = static_cast<float>(stepIndex) / static_cast<float>(coarseSteps);
-
-        const auto currentTransform1 =
-            Transform(startTransform1.translation + deltaTransform1.translation * testFraction,
-                      startTransform1.rotation.angleRadians + deltaTransform1.rotation.angleRadians * testFraction);
-        const auto currentTransform2 =
-            Transform(startTransform2.translation + deltaTransform2.translation * testFraction,
-                      startTransform2.rotation.angleRadians + deltaTransform2.rotation.angleRadians * testFraction);
-
-        if (areColliding(currentTransform1, currentTransform2))
+        if (isCollidingAt(static_cast<float>(stepIndex) / static_cast<float>(coarseSteps)))
             return true;
     }
-
     return false;
+}
+
+// Callback signature: bool(const Transform&)
+template <typename IsColliding>
+std::optional<float> sweepHelper(Transform startTransform, Transform endTransform, IsColliding&& isColliding)
+{
+    const Transform deltaTransform = endTransform - startTransform;
+    return sweepFractionHelper(
+        [&](float fraction)
+        {
+            if (fraction == 0.0f)
+                return isColliding(startTransform);
+            return isColliding(interpolate(startTransform, deltaTransform, fraction));
+        });
+}
+
+// Callback signature: bool(const Transform&)
+template <typename IsColliding>
+bool boolSweepHelper(Transform startTransform, Transform endTransform, IsColliding&& isColliding)
+{
+    const Transform deltaTransform = endTransform - startTransform;
+    return boolSweepFractionHelper(
+        [&](float fraction)
+        {
+            if (fraction == 0.0f)
+                return isColliding(startTransform);
+            return isColliding(interpolate(startTransform, deltaTransform, fraction));
+        });
+}
+
+// Callback signature: bool(const Transform&, const Transform&)
+template <typename AreColliding>
+std::optional<float> sweepHelper(std::pair<Transform, Transform> motion1,
+                                 std::pair<Transform, Transform> motion2,
+                                 AreColliding&& areColliding)
+{
+    const Transform deltaTransform1 = motion1.second - motion1.first;
+    const Transform deltaTransform2 = motion2.second - motion2.first;
+    return sweepFractionHelper(
+        [&](float fraction)
+        {
+            if (fraction == 0.0f)
+                return areColliding(motion1.first, motion2.first);
+            return areColliding(interpolate(motion1.first, deltaTransform1, fraction),
+                                interpolate(motion2.first, deltaTransform2, fraction));
+        });
+}
+
+// Callback signature: bool(const Transform&, const Transform&)
+template <typename AreColliding>
+bool boolSweepHelper(std::pair<Transform, Transform> motion1,
+                     std::pair<Transform, Transform> motion2,
+                     AreColliding&& areColliding)
+{
+    const Transform deltaTransform1 = motion1.second - motion1.first;
+    const Transform deltaTransform2 = motion2.second - motion2.first;
+    return boolSweepFractionHelper(
+        [&](float fraction)
+        {
+            if (fraction == 0.0f)
+                return areColliding(motion1.first, motion2.first);
+            return areColliding(interpolate(motion1.first, deltaTransform1, fraction),
+                                interpolate(motion2.first, deltaTransform2, fraction));
+        });
 }
 
 template <IsShape ShapeA, IsShape ShapeB>
@@ -257,10 +210,7 @@ std::optional<SweepManifold> sweep(const ShapeA& movingShape,
     if (!collisionFraction)
         return std::nullopt;
 
-    const Transform deltaTransform = endTransform - startTransform;
-    Transform currentTransform{startTransform.translation + deltaTransform.translation * *collisionFraction,
-                               startTransform.rotation.angleRadians +
-                                   deltaTransform.rotation.angleRadians * *collisionFraction};
+    const Transform currentTransform = interpolate(startTransform, endTransform - startTransform, *collisionFraction);
     return SweepManifold{*collisionFraction, collide(movingShape, currentTransform, targetShape, targetTransform)};
 }
 
@@ -289,19 +239,14 @@ std::optional<SweepManifold> sweep(const ShapeA& movingShape1,
     { return areColliding(movingShape1, transformShapeA, movingShape2, transformShapeB); };
 
     std::optional<float> collisionFraction =
-        sweepHelper(startTransform1, endTransform1, startTransform2, endTransform2, areCollidingFunc);
+        sweepHelper({startTransform1, endTransform1}, {startTransform2, endTransform2}, areCollidingFunc);
     if (!collisionFraction)
         return std::nullopt;
 
-    const Transform deltaTransform1 = endTransform1 - startTransform1;
-    const Transform deltaTransform2 = endTransform2 - startTransform2;
-
-    Transform targetTransform1{startTransform1.translation + deltaTransform1.translation * *collisionFraction,
-                               startTransform1.rotation.angleRadians +
-                                   deltaTransform1.rotation.angleRadians * *collisionFraction};
-    Transform targetTransform2{startTransform2.translation + deltaTransform2.translation * *collisionFraction,
-                               startTransform2.rotation.angleRadians +
-                                   deltaTransform2.rotation.angleRadians * *collisionFraction};
+    const Transform targetTransform1 =
+        interpolate(startTransform1, endTransform1 - startTransform1, *collisionFraction);
+    const Transform targetTransform2 =
+        interpolate(startTransform2, endTransform2 - startTransform2, *collisionFraction);
 
     return SweepManifold{*collisionFraction, collide(movingShape1, targetTransform1, movingShape2, targetTransform2)};
 }
@@ -317,7 +262,7 @@ bool sweepAreColliding(const ShapeA& movingShape1,
     const auto areCollidingFunc = [&](const Transform& transformShapeA, const Transform& transformShapeB) -> bool
     { return areColliding(movingShape1, transformShapeA, movingShape2, transformShapeB); };
 
-    return boolSweepHelper(startTransform1, endTransform1, startTransform2, endTransform2, areCollidingFunc);
+    return boolSweepHelper({startTransform1, endTransform1}, {startTransform2, endTransform2}, areCollidingFunc);
 }
 
 template <IsShape ShapeA, IsRay RayType>
