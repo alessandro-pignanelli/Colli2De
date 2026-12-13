@@ -32,8 +32,7 @@ template <typename IdType>
 struct BVHNode
 {
     AABB mBoundingBox;
-    BitMaskType mCategoryBits = 1;      // for collision filtering
-    BitMaskType mIsHittingBits = ~0ull; // for collision filtering
+    BitMaskType mCategoryBits = 1; // for collision filtering
 
     NodeIndex mParentIndex = INVALID_NODE_INDEX;
     NodeIndex mChild1Index = INVALID_NODE_INDEX;
@@ -42,6 +41,9 @@ struct BVHNode
     int32_t mHeight = -1;
 
     IdType mId{}; // stored payload (instead of void*)
+
+    // The serialized format keeps the slot of the former per-node mask, which no query ever used
+    static constexpr BitMaskType serializedHittingBits = ~0ull;
 
     bool isLeaf() const
     {
@@ -84,8 +86,12 @@ class DynamicBVH
     NodeIndex createNode();
     void destroyNode(NodeIndex nodeId);
 
-    // Inserts a new object {boundingBox, id} into the BVH and returns the index of the created node
-    NodeIndex addProxy(IdType id, AABB boundingBox, BitMaskType categoryBits = 1, BitMaskType isHittingBits = ~0ull);
+    // Inserts a new object {boundingBox, id} into the BVH and returns the index of the created node.
+    // Filtering is done by the queries' mask against the proxy's category: the proxy's own mask is not stored.
+    NodeIndex addProxy(IdType id,
+                       AABB boundingBox,
+                       BitMaskType categoryBits = 1,
+                       [[maybe_unused]] BitMaskType isHittingBits = ~0ull);
     void removeProxy(NodeIndex leafIndex);
     // Moves the proxy to a new AABB, returns true if the tree structure has changed
     bool moveProxy(NodeIndex nodeIndex, AABB boundingBox);
@@ -377,7 +383,10 @@ void DynamicBVH<IdType>::destroyNode(NodeIndex nodeId)
 }
 
 template <typename IdType>
-NodeIndex DynamicBVH<IdType>::addProxy(IdType id, AABB boundingBox, BitMaskType categoryBits, BitMaskType isHittingBits)
+NodeIndex DynamicBVH<IdType>::addProxy(IdType id,
+                                       AABB boundingBox,
+                                       BitMaskType categoryBits,
+                                       [[maybe_unused]] BitMaskType isHittingBits)
 {
     const NodeIndex nodeId = createNode();
     BVHNode<IdType>& node = mNodes[nodeId];
@@ -385,7 +394,6 @@ NodeIndex DynamicBVH<IdType>::addProxy(IdType id, AABB boundingBox, BitMaskType 
     node.mBoundingBox = boundingBox.fattened(mFatAABBMargin);
     node.mId = id;
     node.mCategoryBits = categoryBits;
-    node.mIsHittingBits = isHittingBits;
 
     ++mProxyCount;
     insertLeaf(nodeId);
@@ -1147,7 +1155,7 @@ void BVHNode<IdType>::serialize(std::ostream& out) const
     writer(mBoundingBox.max.x);
     writer(mBoundingBox.max.y);
     writer(mCategoryBits);
-    writer(mIsHittingBits);
+    writer(serializedHittingBits);
     writer(mParentIndex);
     writer(mChild1Index);
     writer(mChild2Index);
@@ -1163,7 +1171,8 @@ BVHNode<IdType> BVHNode<IdType>::deserialize(std::istream& in)
 
     reader(node.mBoundingBox);
     reader(node.mCategoryBits);
-    reader(node.mIsHittingBits);
+    BitMaskType hittingBits;
+    reader(hittingBits);
     reader(node.mParentIndex);
     reader(node.mChild1Index);
     reader(node.mChild2Index);
@@ -1178,7 +1187,8 @@ template <typename IdType>
 template <IsCerealArchive Archive>
 void BVHNode<IdType>::serialize(Archive& archive)
 {
-    archive(mBoundingBox, mCategoryBits, mIsHittingBits, mParentIndex, mChild1Index, mChild2Index, mHeight, mId);
+    BitMaskType hittingBits = serializedHittingBits;
+    archive(mBoundingBox, mCategoryBits, hittingBits, mParentIndex, mChild1Index, mChild2Index, mHeight, mId);
 }
 #endif
 
@@ -1188,8 +1198,6 @@ bool BVHNode<IdType>::operator==(const BVHNode& other) const
     if (mBoundingBox != other.mBoundingBox)
         return false;
     if (mCategoryBits != other.mCategoryBits)
-        return false;
-    if (mIsHittingBits != other.mIsHittingBits)
         return false;
 
     if (mParentIndex != other.mParentIndex)
