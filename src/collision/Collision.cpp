@@ -355,24 +355,27 @@ static void polygonIntersection(const WorldPolygon& polygonA, const WorldPolygon
     }
 }
 
-// Separating axis test on the normals of `reference`, tracking the axis with the smallest overlap
+// Separating axis test on the normals of `reference`, tracking the smallest penetration: the shortest distance that
+// moves the second polygon out of the first along an axis, and the direction of that move
 static bool areAxesOverlapping(const WorldPolygon& reference,
                                const std::pair<const WorldPolygon&, const WorldPolygon&> polygons,
-                               float& overlap,
-                               Vec2& smallestAxis)
+                               float& penetration,
+                               Vec2& penetrationNormal)
 {
     for (uint8_t i = 0; i < reference.count; ++i)
     {
         const Vec2 axis = reference.normals[i];
         const auto [minA, maxA] = projectPolygon(polygons.first, axis);
         const auto [minB, maxB] = projectPolygon(polygons.second, axis);
-        const float axisOverlap = std::min(maxA, maxB) - std::max(minA, minB);
-        if (axisOverlap < 0.0f)
+        const float pushAlongAxis = maxA - minB;
+        const float pushAgainstAxis = maxB - minA;
+        const float axisPenetration = std::min(pushAlongAxis, pushAgainstAxis);
+        if (axisPenetration < 0.0f)
             return false;
-        if (axisOverlap < overlap)
+        if (axisPenetration < penetration)
         {
-            overlap = axisOverlap;
-            smallestAxis = axis;
+            penetration = axisPenetration;
+            penetrationNormal = pushAlongAxis <= pushAgainstAxis ? axis : -axis;
         }
     }
     return true;
@@ -406,24 +409,19 @@ static Manifold collide(const WorldPolygon& polygonA,
 {
     Manifold manifold{};
 
-    float overlap = std::numeric_limits<float>::max();
-    Vec2 smallestAxis{1.0f, 0.0f};
-    if (!areAxesOverlapping(polygonA, {polygonA, polygonB}, overlap, smallestAxis) ||
-        !areAxesOverlapping(polygonB, {polygonA, polygonB}, overlap, smallestAxis))
+    float penetration = std::numeric_limits<float>::max();
+    Vec2 normal{1.0f, 0.0f};
+    if (!areAxesOverlapping(polygonA, {polygonA, polygonB}, penetration, normal) ||
+        !areAxesOverlapping(polygonB, {polygonA, polygonB}, penetration, normal))
         return manifold;
-
-    const Vec2 avgA = vertexAverage(polygonA);
-    const Vec2 avgB = vertexAverage(polygonB);
-    if ((avgB - avgA).dot(smallestAxis) < 0.0f)
-        smallestAxis = -smallestAxis;
-    manifold.normal = smallestAxis;
+    manifold.normal = normal;
 
     ClipPolygon contactVertices;
     polygonIntersection(polygonA, polygonB, contactVertices);
     if (contactVertices.count == 0)
     {
-        setManifoldPoint(manifold, 0, (avgA + avgB) * 0.5f, transforms);
-        manifold.points[0].separation = -overlap;
+        setManifoldPoint(manifold, 0, (vertexAverage(polygonA) + vertexAverage(polygonB)) * 0.5f, transforms);
+        manifold.points[0].separation = -penetration;
         manifold.pointCount = 1;
         return manifold;
     }
@@ -434,7 +432,7 @@ static Manifold collide(const WorldPolygon& polygonA,
     for (size_t i = 0; i < count; ++i)
     {
         setManifoldPoint(manifold, i, contactVertices.vertices[i], transforms);
-        manifold.points[i].separation = -overlap;
+        manifold.points[i].separation = -penetration;
     }
     manifold.pointCount = static_cast<uint8_t>(count);
     return manifold;

@@ -626,6 +626,36 @@ TEST_CASE("Polygon vs Polygon collision", "[collision][polygon]")
         CHECK(manifold.points[1].separation < 0.0f);
     }
 
+    SECTION("Small polygon poking out of a large one near its side")
+    {
+        // Along x the projection of the small box lies inside the large one: the shortest way out is up by 1.5,
+        // not sideways by the width of the small box
+        const Polygon large = makeRectangle(Vec2{5.0f, 5.0f}, 5.0f, 5.0f);
+        const Polygon small = makeRectangle(Vec2{1.5f, 9.5f}, 0.5f, 1.0f);
+        const Manifold manifold = collideSymmetric(large, t, small, t);
+
+        REQUIRE(manifold.pointCount == 2);
+        CHECK(manifold.normal.x == Approx(0.0f).margin(0.001f));
+        CHECK(manifold.normal.y == Approx(1.0f).margin(0.001f));
+        CHECK(manifold.points[0].separation == Approx(-1.5f).margin(0.001f));
+        CHECK(manifold.points[1].separation == Approx(-1.5f).margin(0.001f));
+    }
+
+    SECTION("Segment crossing into a polygon")
+    {
+        // The projection of a segment on its own normal is a single point: the depth along it is the distance to
+        // the closest polygon side, not zero
+        const Polygon box = makeRectangle(Vec2{0.0f, 0.0f}, 1.0f, 1.0f);
+        const Segment segment{Vec2{-0.5f, 0.8f}, Vec2{0.5f, 0.8f}};
+        const Manifold manifold = collideSymmetric(box, t, segment, t);
+
+        REQUIRE(manifold.pointCount == 2);
+        CHECK(manifold.normal.x == Approx(0.0f).margin(0.001f));
+        CHECK(manifold.normal.y == Approx(1.0f).margin(0.001f));
+        CHECK(manifold.points[0].separation == Approx(-0.2f).margin(0.001f));
+        CHECK(manifold.points[1].separation == Approx(-0.2f).margin(0.001f));
+    }
+
     SECTION("Rotated overlap")
     {
         const Polygon rotatedA = makeRectangle(Vec2{0.0f, 0.0f}, 1.0f, 1.0f, 0.5f);
