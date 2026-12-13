@@ -643,23 +643,16 @@ void DynamicBVH<IdType>::removeLeaf(NodeIndex leafIndex)
     // Recycle parent node
     destroyNode(parentIndex);
 
-    // Walk up and fix heights and AABBs (including rebalancing)
+    // Walk up and fix heights and AABBs (including rebalancing). The rebalancing of a node only depends on its
+    // children: once a node is left untouched, nothing changes above it.
     NodeIndex currentNodeIndex = grandParentIndex;
     while (currentNodeIndex != INVALID_NODE_INDEX)
     {
-        currentNodeIndex = balance(currentNodeIndex);
-        auto& currentNode = mNodes[currentNodeIndex];
-
-        const NodeIndex child1Index = currentNode.mChild1Index;
-        const NodeIndex child2Index = currentNode.mChild2Index;
-        auto& child1 = mNodes[child1Index];
-        auto& child2 = mNodes[child2Index];
-
-        currentNode.mBoundingBox = AABB::combine(child1.mBoundingBox, child2.mBoundingBox);
-        currentNode.mHeight = 1 + std::max(child1.mHeight, child2.mHeight);
-        currentNode.mCategoryBits = child1.mCategoryBits | child2.mCategoryBits;
-
-        currentNodeIndex = currentNode.mParentIndex;
+        const NodeIndex balancedIndex = balance(currentNodeIndex);
+        const bool isRefitted = refit(balancedIndex);
+        if (balancedIndex == currentNodeIndex && !isRefitted)
+            break;
+        currentNodeIndex = mNodes[balancedIndex].mParentIndex;
     }
 }
 
