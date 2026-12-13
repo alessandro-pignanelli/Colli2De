@@ -119,12 +119,11 @@ endif()
 
 # ---- Installation ----
 
-# Install public headers to include/colli2de
+# Install the headers to include/colli2de, internal ones included: the public headers include them
 install(
     DIRECTORY ${PROJECT_SOURCE_DIR}/include/
     DESTINATION include
     FILES_MATCHING PATTERN "*.hpp"
-    PATTERN "internal" EXCLUDE
 )
 
 # Install robin-map headers (dependency of colli2de)
