@@ -6,6 +6,7 @@
 #include <colli2de/Transform.hpp>
 #include <colli2de/internal/collision/SweepBounds.hpp>
 
+#include <bit>
 
 namespace c2d
 {
@@ -74,6 +75,15 @@ inline Transform interpolate(Transform startTransform, Transform deltaTransform,
                      startTransform.rotation.angleRadians + deltaTransform.rotation.angleRadians * fraction);
 }
 
+// Same result as interpolate, reusing the rotation of the previous call when the angle is bitwise unchanged
+inline Transform interpolate(Transform startTransform, Transform deltaTransform, float fraction, Rotation& lastRotation)
+{
+    const float angle = startTransform.rotation.angleRadians + deltaTransform.rotation.angleRadians * fraction;
+    if (std::bit_cast<uint32_t>(angle) != std::bit_cast<uint32_t>(lastRotation.angleRadians))
+        lastRotation = Rotation{angle};
+    return Transform(startTransform.translation + deltaTransform.translation * fraction, lastRotation);
+}
+
 // Callback signature: bool(float fraction), whether the shapes collide at that fraction of the motion
 template <typename IsCollidingAt>
 std::optional<float> sweepFractionHelper(IsCollidingAt&& isCollidingAt)
@@ -138,12 +148,13 @@ template <typename IsColliding>
 std::optional<float> sweepHelper(Transform startTransform, Transform endTransform, IsColliding&& isColliding)
 {
     const Transform deltaTransform = endTransform - startTransform;
+    Rotation lastRotation{};
     return sweepFractionHelper(
         [&](float fraction)
         {
             if (fraction == 0.0f)
                 return isColliding(startTransform);
-            return isColliding(interpolate(startTransform, deltaTransform, fraction));
+            return isColliding(interpolate(startTransform, deltaTransform, fraction, lastRotation));
         });
 }
 
@@ -152,12 +163,13 @@ template <typename IsColliding>
 bool boolSweepHelper(Transform startTransform, Transform endTransform, IsColliding&& isColliding)
 {
     const Transform deltaTransform = endTransform - startTransform;
+    Rotation lastRotation{};
     return boolSweepFractionHelper(
         [&](float fraction)
         {
             if (fraction == 0.0f)
                 return isColliding(startTransform);
-            return isColliding(interpolate(startTransform, deltaTransform, fraction));
+            return isColliding(interpolate(startTransform, deltaTransform, fraction, lastRotation));
         });
 }
 
@@ -169,13 +181,15 @@ std::optional<float> sweepHelper(std::pair<Transform, Transform> motion1,
 {
     const Transform deltaTransform1 = motion1.second - motion1.first;
     const Transform deltaTransform2 = motion2.second - motion2.first;
+    Rotation lastRotation1{};
+    Rotation lastRotation2{};
     return sweepFractionHelper(
         [&](float fraction)
         {
             if (fraction == 0.0f)
                 return areColliding(motion1.first, motion2.first);
-            return areColliding(interpolate(motion1.first, deltaTransform1, fraction),
-                                interpolate(motion2.first, deltaTransform2, fraction));
+            return areColliding(interpolate(motion1.first, deltaTransform1, fraction, lastRotation1),
+                                interpolate(motion2.first, deltaTransform2, fraction, lastRotation2));
         });
 }
 
@@ -187,13 +201,15 @@ bool boolSweepHelper(std::pair<Transform, Transform> motion1,
 {
     const Transform deltaTransform1 = motion1.second - motion1.first;
     const Transform deltaTransform2 = motion2.second - motion2.first;
+    Rotation lastRotation1{};
+    Rotation lastRotation2{};
     return boolSweepFractionHelper(
         [&](float fraction)
         {
             if (fraction == 0.0f)
                 return areColliding(motion1.first, motion2.first);
-            return areColliding(interpolate(motion1.first, deltaTransform1, fraction),
-                                interpolate(motion2.first, deltaTransform2, fraction));
+            return areColliding(interpolate(motion1.first, deltaTransform1, fraction, lastRotation1),
+                                interpolate(motion2.first, deltaTransform2, fraction, lastRotation2));
         });
 }
 
