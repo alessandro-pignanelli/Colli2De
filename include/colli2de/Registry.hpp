@@ -11,6 +11,7 @@
 #include <colli2de/internal/geometry/ShapesUtils.hpp>
 #include <colli2de/internal/utils/Debug.hpp>
 #include <colli2de/internal/utils/Methods.hpp>
+#include <colli2de/internal/utils/RadixSort.hpp>
 #include <colli2de/internal/utils/Serialization.hpp>
 
 #include <tsl/robin_map.h>
@@ -501,7 +502,7 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
 
         // A pair overlapping several grid cells is found once per cell: sorting makes the duplicates adjacent
         if constexpr (Method == PartitioningMethod::Grid)
-            std::sort(collisions[0].begin(), collisions[0].end());
+            sortIdPairs(collisions[0]);
     };
     const auto dynamicVsDynamic = [&]()
     {
@@ -512,7 +513,7 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
 
         // A pair overlapping several grid cells is found once per cell: sorting makes the duplicates adjacent
         if constexpr (Method == PartitioningMethod::Grid)
-            std::sort(collisions[1].begin(), collisions[1].end());
+            sortIdPairs(collisions[1]);
     };
     const auto bulletVsStatic = [&]()
     {
@@ -523,7 +524,7 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
 
         // A pair overlapping several grid cells is found once per cell: sorting makes the duplicates adjacent
         if constexpr (Method == PartitioningMethod::Grid)
-            std::sort(collisions[2].begin(), collisions[2].end());
+            sortIdPairs(collisions[2]);
     };
     const auto bulletVsDynamic = [&]()
     {
@@ -534,7 +535,7 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
 
         // A pair overlapping several grid cells is found once per cell: sorting makes the duplicates adjacent
         if constexpr (Method == PartitioningMethod::Grid)
-            std::sort(collisions[3].begin(), collisions[3].end());
+            sortIdPairs(collisions[3]);
     };
     const auto bulletVsBullet = [&]()
     {
@@ -545,7 +546,7 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
 
         // A pair overlapping several grid cells is found once per cell: sorting makes the duplicates adjacent
         if constexpr (Method == PartitioningMethod::Grid)
-            std::sort(collisions[4].begin(), collisions[4].end());
+            sortIdPairs(collisions[4]);
     };
 
     if (runInParallel)
