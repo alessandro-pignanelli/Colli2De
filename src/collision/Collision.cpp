@@ -109,6 +109,30 @@ Manifold collide(const Circle& circle, Transform transformA, const Capsule& caps
     return manifold;
 }
 
+// Parameters of the closest points of two non degenerate segments, computed with conditional moves because which
+// end clamps is unpredictable
+static std::pair<float, float> closestSegmentParams(const std::pair<float, float> lengthsSquared,
+                                                    const std::pair<float, float> startDeltaDots,
+                                                    const float segmentDotAB)
+{
+    const auto [lengthSquaredA, lengthSquaredB] = lengthsSquared;
+    const auto [deltaDotA, deltaDotB] = startDeltaDots;
+    const float denominator = lengthSquaredA * lengthSquaredB - segmentDotAB * segmentDotAB;
+    const float unclampedA =
+        std::clamp((segmentDotAB * deltaDotB - deltaDotA * lengthSquaredB) / denominator, 0.0f, 1.0f);
+    const float paramA = denominator != 0.0f ? unclampedA : 0.0f;
+
+    const float tNumerator = segmentDotAB * paramA + deltaDotB;
+    const bool isBeforeStartB = tNumerator < 0.0f;
+    const bool isAfterEndB = !isBeforeStartB && tNumerator > lengthSquaredB;
+    const float closestAToStartB = std::clamp(-deltaDotA / lengthSquaredA, 0.0f, 1.0f);
+    const float closestAToEndB = std::clamp((segmentDotAB - deltaDotA) / lengthSquaredA, 0.0f, 1.0f);
+    const float insideB = tNumerator / lengthSquaredB;
+    if (isBeforeStartB)
+        return {closestAToStartB, 0.0f};
+    return isAfterEndB ? std::pair{closestAToEndB, 1.0f} : std::pair{paramA, insideB};
+}
+
 // --- Capsule vs Capsule ---
 Manifold collide(const Capsule& capsuleA, Transform transformA, const Capsule& capsuleB, Transform transformB)
 {
@@ -150,31 +174,11 @@ Manifold collide(const Capsule& capsuleA, Transform transformA, const Capsule& c
         }
         else
         {
-            const float segmentDotAB = segmentVectorA.dot(segmentVectorB);
-            const float denominator = lengthSquaredA * lengthSquaredB - segmentDotAB * segmentDotAB;
-            if (denominator != 0.0f)
-            {
-                paramA = std::clamp((segmentDotAB * deltaDotB - deltaDotA * lengthSquaredB) / denominator, 0.0f, 1.0f);
-            }
-            else
-            {
-                paramA = 0.0f;
-            }
-            float tNumerator = segmentDotAB * paramA + deltaDotB;
-            if (tNumerator < 0.0f)
-            {
-                paramB = 0.0f;
-                paramA = std::clamp(-deltaDotA / lengthSquaredA, 0.0f, 1.0f);
-            }
-            else if (tNumerator > lengthSquaredB)
-            {
-                paramB = 1.0f;
-                paramA = std::clamp((segmentDotAB - deltaDotA) / lengthSquaredA, 0.0f, 1.0f);
-            }
-            else
-            {
-                paramB = tNumerator / lengthSquaredB;
-            }
+            const auto params = closestSegmentParams({lengthSquaredA, lengthSquaredB},
+                                                     {deltaDotA, deltaDotB},
+                                                     segmentVectorA.dot(segmentVectorB));
+            paramA = params.first;
+            paramB = params.second;
         }
     }
 
@@ -878,31 +882,11 @@ bool areColliding(const Capsule& capsuleA, Transform transformA, const Capsule& 
         }
         else
         {
-            const float segmentDotAB = segmentVectorA.dot(segmentVectorB);
-            const float denominator = lengthSquaredA * lengthSquaredB - segmentDotAB * segmentDotAB;
-            if (denominator != 0.0f)
-            {
-                paramA = std::clamp((segmentDotAB * deltaDotB - deltaDotA * lengthSquaredB) / denominator, 0.0f, 1.0f);
-            }
-            else
-            {
-                paramA = 0.0f;
-            }
-            float tNumerator = segmentDotAB * paramA + deltaDotB;
-            if (tNumerator < 0.0f)
-            {
-                paramB = 0.0f;
-                paramA = std::clamp(-deltaDotA / lengthSquaredA, 0.0f, 1.0f);
-            }
-            else if (tNumerator > lengthSquaredB)
-            {
-                paramB = 1.0f;
-                paramA = std::clamp((segmentDotAB - deltaDotA) / lengthSquaredA, 0.0f, 1.0f);
-            }
-            else
-            {
-                paramB = tNumerator / lengthSquaredB;
-            }
+            const auto params = closestSegmentParams({lengthSquaredA, lengthSquaredB},
+                                                     {deltaDotA, deltaDotB},
+                                                     segmentVectorA.dot(segmentVectorB));
+            paramA = params.first;
+            paramB = params.second;
         }
     }
 
