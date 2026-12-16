@@ -284,17 +284,31 @@ static Polygon capsuleCorePolygon(const Capsule& capsule)
     return capsulePoly;
 }
 
-static std::pair<float, float> projectPolygon(const WorldPolygon& polygon, Vec2 axis)
+template <size_t AxisCount>
+struct AxisProjections
 {
-    float outMin = axis.dot(polygon.vertices[0]);
-    float outMax = outMin;
+    std::array<float, AxisCount> lows;
+    std::array<float, AxisCount> highs;
+};
+
+// Projects the polygon on every normal of `reference` at once: the inner loop runs over the axes, so it vectorizes
+// while each axis still scans the vertices in order
+template <size_t AxisCount>
+static AxisProjections<AxisCount> projectOnNormals(const WorldPolygon& polygon, const WorldPolygon& reference)
+{
+    AxisProjections<AxisCount> projections;
+    for (size_t axis = 0; axis < AxisCount; ++axis)
+        projections.lows[axis] = projections.highs[axis] = reference.normals[axis].dot(polygon.vertices[0]);
     for (uint8_t i = 1; i < polygon.count; ++i)
     {
-        const float proj = axis.dot(polygon.vertices[i]);
-        outMin = std::min(outMin, proj);
-        outMax = std::max(outMax, proj);
+        for (size_t axis = 0; axis < AxisCount; ++axis)
+        {
+            const float projection = reference.normals[axis].dot(polygon.vertices[i]);
+            projections.lows[axis] = std::min(projections.lows[axis], projection);
+            projections.highs[axis] = std::max(projections.highs[axis], projection);
+        }
     }
-    return {outMin, outMax};
+    return projections;
 }
 
 static Vec2 vertexAverage(const WorldPolygon& polygon)
@@ -383,28 +397,85 @@ static void moveLowestVerticesToFront(ClipPolygon& polygon)
     }
 }
 
+// How far the second polygon must move along and against each axis to stop overlapping the first one
+template <size_t AxisCount>
+struct AxisPushes
+{
+    std::array<float, AxisCount> alongAxis;
+    std::array<float, AxisCount> againstAxis;
+    std::array<float, AxisCount> shortest;
+};
+
+template <size_t AxisCount>
+static AxisPushes<AxisCount> axisPushes(const WorldPolygon& reference,
+                                        const std::pair<const WorldPolygon&, const WorldPolygon&> polygons)
+{
+    const AxisProjections<AxisCount> projectionsA = projectOnNormals<AxisCount>(polygons.first, reference);
+    const AxisProjections<AxisCount> projectionsB = projectOnNormals<AxisCount>(polygons.second, reference);
+    AxisPushes<AxisCount> pushes;
+    for (size_t axis = 0; axis < AxisCount; ++axis)
+    {
+        pushes.alongAxis[axis] = projectionsA.highs[axis] - projectionsB.lows[axis];
+        pushes.againstAxis[axis] = projectionsB.highs[axis] - projectionsA.lows[axis];
+        pushes.shortest[axis] = std::min(pushes.alongAxis[axis], pushes.againstAxis[axis]);
+    }
+    return pushes;
+}
+
 // Separating axis test on the normals of `reference`, tracking the smallest penetration: the shortest distance that
 // moves the second polygon out of the first along an axis, and the direction of that move
+template <size_t AxisCount>
 static bool areAxesOverlapping(const WorldPolygon& reference,
                                const std::pair<const WorldPolygon&, const WorldPolygon&> polygons,
                                float& penetration,
                                Vec2& penetrationNormal)
 {
+    const AxisPushes<AxisCount> pushes = axisPushes<AxisCount>(reference, polygons);
+    float bestPenetration = penetration;
+    size_t bestAxis = AxisCount;
     for (uint8_t i = 0; i < reference.count; ++i)
     {
-        const Vec2 axis = reference.normals[i];
-        const auto [minA, maxA] = projectPolygon(polygons.first, axis);
-        const auto [minB, maxB] = projectPolygon(polygons.second, axis);
-        const float pushAlongAxis = maxA - minB;
-        const float pushAgainstAxis = maxB - minA;
-        const float axisPenetration = std::min(pushAlongAxis, pushAgainstAxis);
-        if (axisPenetration < 0.0f)
+        if (pushes.shortest[i] < 0.0f)
             return false;
-        if (axisPenetration < penetration)
+        if (pushes.shortest[i] < bestPenetration)
         {
-            penetration = axisPenetration;
-            penetrationNormal = pushAlongAxis <= pushAgainstAxis ? axis : -axis;
+            bestPenetration = pushes.shortest[i];
+            bestAxis = i;
         }
+    }
+    if (bestAxis == AxisCount)
+        return true;
+    penetration = bestPenetration;
+    const Vec2 axisNormal = reference.normals[bestAxis];
+    penetrationNormal = pushes.alongAxis[bestAxis] <= pushes.againstAxis[bestAxis] ? axisNormal : -axisNormal;
+    return true;
+}
+
+static bool areAxesOverlapping(const WorldPolygon& reference,
+                               const std::pair<const WorldPolygon&, const WorldPolygon&> polygons,
+                               float& penetration,
+                               Vec2& penetrationNormal)
+{
+    if (reference.count <= 2)
+        return areAxesOverlapping<2>(reference, polygons, penetration, penetrationNormal);
+    if (reference.count <= MAX_POLYGON_VERTICES / 2)
+        return areAxesOverlapping<MAX_POLYGON_VERTICES / 2>(reference, polygons, penetration, penetrationNormal);
+    return areAxesOverlapping<MAX_POLYGON_VERTICES>(reference, polygons, penetration, penetrationNormal);
+}
+
+template <size_t AxisCount>
+static bool areAxesOverlapping(const WorldPolygon& reference,
+                               const WorldPolygon& polygonA,
+                               const WorldPolygon& polygonB)
+{
+    const AxisProjections<AxisCount> projectionsA = projectOnNormals<AxisCount>(polygonA, reference);
+    const AxisProjections<AxisCount> projectionsB = projectOnNormals<AxisCount>(polygonB, reference);
+    for (uint8_t i = 0; i < reference.count; ++i)
+    {
+        const float overlap = std::min(projectionsA.highs[i], projectionsB.highs[i]) -
+                              std::max(projectionsA.lows[i], projectionsB.lows[i]);
+        if (overlap < 0.0f)
+            return false;
     }
     return true;
 }
@@ -413,15 +484,11 @@ static bool areAxesOverlapping(const WorldPolygon& reference,
                                const WorldPolygon& polygonA,
                                const WorldPolygon& polygonB)
 {
-    for (uint8_t i = 0; i < reference.count; ++i)
-    {
-        const Vec2 axis = reference.normals[i];
-        const auto [minA, maxA] = projectPolygon(polygonA, axis);
-        const auto [minB, maxB] = projectPolygon(polygonB, axis);
-        if (std::min(maxA, maxB) - std::max(minA, minB) < 0.0f)
-            return false;
-    }
-    return true;
+    if (reference.count <= 2)
+        return areAxesOverlapping<2>(reference, polygonA, polygonB);
+    if (reference.count <= MAX_POLYGON_VERTICES / 2)
+        return areAxesOverlapping<MAX_POLYGON_VERTICES / 2>(reference, polygonA, polygonB);
+    return areAxesOverlapping<MAX_POLYGON_VERTICES>(reference, polygonA, polygonB);
 }
 
 static void setManifoldPoint(Manifold& manifold, size_t index, Vec2 point, std::pair<Transform, Transform> transforms)
