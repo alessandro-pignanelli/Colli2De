@@ -309,25 +309,31 @@ static Vec2 vertexAverage(const WorldPolygon& polygon)
 // maximum vertex count: the extra room absorbs slightly non convex inputs caused by rounding
 struct ClipPolygon
 {
-    std::array<Vec2, 4 * MAX_POLYGON_VERTICES> vertices;
+    static constexpr size_t capacity = 4 * MAX_POLYGON_VERTICES;
+
+    // Left uninitialized: only the first `count` vertices are ever read
+    union
+    {
+        std::array<Vec2, capacity> vertices;
+    };
     size_t count = 0;
 
-    void push(Vec2 vertex)
-    {
-        if (count < vertices.size())
-            vertices[count++] = vertex;
-    }
+    ClipPolygon() {}
 };
 
 static void clipWithPlane(const ClipPolygon& input, Vec2 point, Vec2 normal, ClipPolygon& output)
 {
-    output.count = 0;
-    if (input.count == 0)
-        return;
+    const size_t inputCount = input.count;
+    size_t outputCount = 0;
+    const auto push = [&output, &outputCount](Vec2 vertex)
+    {
+        if (outputCount < ClipPolygon::capacity)
+            output.vertices[outputCount++] = vertex;
+    };
 
-    Vec2 prev = input.vertices[input.count - 1];
+    Vec2 prev = input.vertices[inputCount - 1];
     float previousDistance = normal.dot(prev - point);
-    for (size_t i = 0; i < input.count; ++i)
+    for (size_t i = 0; i < inputCount; ++i)
     {
         const Vec2 curr = input.vertices[i];
         const float currentDistance = normal.dot(curr - point);
@@ -336,13 +342,14 @@ static void clipWithPlane(const ClipPolygon& input, Vec2 point, Vec2 normal, Cli
         if (isCurrentInside != isPreviousInside)
         {
             const float interpolationFactor = previousDistance / (previousDistance - currentDistance);
-            output.push(prev + (curr - prev) * interpolationFactor);
+            push(prev + (curr - prev) * interpolationFactor);
         }
         if (isCurrentInside)
-            output.push(curr);
+            push(curr);
         prev = curr;
         previousDistance = currentDistance;
     }
+    output.count = outputCount;
 }
 
 static ClipPolygon& polygonIntersection(const WorldPolygon& polygonA,
