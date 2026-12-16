@@ -4,6 +4,7 @@
 #include <colli2de/Ray.hpp>
 #include <colli2de/Shapes.hpp>
 #include <colli2de/Transform.hpp>
+#include <colli2de/internal/collision/SweepBounds.hpp>
 
 
 namespace c2d
@@ -203,6 +204,10 @@ std::optional<SweepManifold> sweep(const ShapeA& movingShape,
                                    const ShapeB& targetShape,
                                    Transform targetTransform)
 {
+    if (!canSweptDiscsTouch(sweptBoundingDisc(movingShape, startTransform, endTransform),
+                            staticBoundingDisc(targetShape, targetTransform)))
+        return std::nullopt;
+
     const auto isCollidingFunc = [&](const Transform& sweepTransform) -> bool
     { return areColliding(movingShape, sweepTransform, targetShape, targetTransform); };
 
@@ -221,6 +226,10 @@ bool sweepAreColliding(const ShapeA& movingShape,
                        const ShapeB& targetShape,
                        Transform targetTransform)
 {
+    if (!canSweptDiscsTouch(sweptBoundingDisc(movingShape, startTransform, endTransform),
+                            staticBoundingDisc(targetShape, targetTransform)))
+        return false;
+
     const auto isCollidingFunc = [&](const Transform& sweepTransform) -> bool
     { return areColliding(movingShape, sweepTransform, targetShape, targetTransform); };
 
@@ -235,6 +244,10 @@ std::optional<SweepManifold> sweep(const ShapeA& movingShape1,
                                    Transform startTransform2,
                                    Transform endTransform2)
 {
+    if (!canSweptDiscsTouch(sweptBoundingDisc(movingShape1, startTransform1, endTransform1),
+                            sweptBoundingDisc(movingShape2, startTransform2, endTransform2)))
+        return std::nullopt;
+
     const auto areCollidingFunc = [&](const Transform& transformShapeA, const Transform& transformShapeB) -> bool
     { return areColliding(movingShape1, transformShapeA, movingShape2, transformShapeB); };
 
@@ -259,6 +272,10 @@ bool sweepAreColliding(const ShapeA& movingShape1,
                        Transform startTransform2,
                        Transform endTransform2)
 {
+    if (!canSweptDiscsTouch(sweptBoundingDisc(movingShape1, startTransform1, endTransform1),
+                            sweptBoundingDisc(movingShape2, startTransform2, endTransform2)))
+        return false;
+
     const auto areCollidingFunc = [&](const Transform& transformShapeA, const Transform& transformShapeB) -> bool
     { return areColliding(movingShape1, transformShapeA, movingShape2, transformShapeB); };
 
@@ -271,6 +288,9 @@ std::optional<std::pair<float, float>> sweep(const ShapeA& movingShape,
                                              Transform endTransform,
                                              RayType ray)
 {
+    if (!canRayTouchSweptDisc(sweptBoundingDisc(movingShape, startTransform, endTransform), ray))
+        return std::nullopt;
+
     std::optional<std::pair<float, float>> raycastResult = std::nullopt;
 
     const auto isCollidingFunc = [&](const Transform& sweepTransform) -> bool
@@ -291,6 +311,9 @@ std::optional<std::pair<float, float>> sweep(const ShapeA& movingShape,
 template <IsShape ShapeA, IsRay RayType>
 bool sweepAreColliding(const ShapeA& movingShape, Transform startTransform, Transform endTransform, RayType ray)
 {
+    if (!canRayTouchSweptDisc(sweptBoundingDisc(movingShape, startTransform, endTransform), ray))
+        return false;
+
     const auto isCollidingFunc = [&](const Transform& sweepTransform) -> bool
     { return raycast(movingShape, sweepTransform, ray); };
 
