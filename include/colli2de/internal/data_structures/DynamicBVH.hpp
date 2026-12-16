@@ -728,6 +728,9 @@ NodeIndex DynamicBVH<IdType>::findBestSiblingIndex(AABB leaf) const
         const auto& child2 = mNodes[child2Index];
         const bool isLeaf1 = child1.isLeaf();
         const bool isLeaf2 = child2.isLeaf();
+        // The descent goes on with one of the children: start loading both of their children
+        prefetchChildren(child1);
+        prefetchChildren(child2);
 
         // Lower bound of the cost of inserting the leaf below each child
         float lowerCost1 = std::numeric_limits<float>::max();
