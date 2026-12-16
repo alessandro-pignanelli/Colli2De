@@ -553,8 +553,19 @@ static bool isPointInsidePolygon(Vec2 point, const WorldPolygon& polygon)
 struct BoundaryPoint
 {
     Vec2 point{0.0f, 0.0f};
-    Vec2 normal{1.0f, 0.0f};
+    Vec2 offset{0.0f, 0.0f};
     float distanceSqr = std::numeric_limits<float>::max();
+    uint8_t edge = 0;
+    bool isInsideEdge = false;
+    bool isFound = false;
+
+    // Only needed when the query point is inside the polygon or on its boundary, so it is computed on demand
+    Vec2 normal(const WorldPolygon& polygon) const
+    {
+        if (!isFound)
+            return Vec2{1.0f, 0.0f};
+        return !isInsideEdge && offset.lengthSqr() > kEpsilon * kEpsilon ? offset.normalize() : polygon.normals[edge];
+    }
 };
 
 static Vec2 edgeClosestPoint(Vec2 v1, Vec2 v2, Vec2 point, float& edgeParam)
@@ -574,18 +585,17 @@ static BoundaryPoint closestBoundaryPoint(const WorldPolygon& polygon, Vec2 poin
     for (uint8_t i = 0; i < polygon.count; ++i)
     {
         float edgeParam;
-        const Vec2 v2 = polygon.vertices[(i + 1) % polygon.count];
+        const Vec2 v2 = polygon.vertices[i + 1 == polygon.count ? 0 : i + 1];
         const Vec2 pointOnEdge = edgeClosestPoint(polygon.vertices[i], v2, point, edgeParam);
         const Vec2 delta = point - pointOnEdge;
         const float distSq = delta.lengthSqr();
-        if (distSq >= closest.distanceSqr)
-            continue;
-
-        closest.distanceSqr = distSq;
-        closest.point = pointOnEdge;
-        const bool isInsideEdge = edgeParam > 0.0f && edgeParam < 1.0f;
-        closest.normal = !isInsideEdge && delta.lengthSqr() > kEpsilon * kEpsilon ? delta.normalize()
-                                                                                   : polygon.normals[i];
+        const bool isCloser = distSq < closest.distanceSqr;
+        closest.distanceSqr = isCloser ? distSq : closest.distanceSqr;
+        closest.point = isCloser ? pointOnEdge : closest.point;
+        closest.offset = isCloser ? delta : closest.offset;
+        closest.edge = isCloser ? i : closest.edge;
+        closest.isInsideEdge = isCloser ? edgeParam > 0.0f && edgeParam < 1.0f : closest.isInsideEdge;
+        closest.isFound = closest.isFound || isCloser;
     }
     return closest;
 }
@@ -603,11 +613,11 @@ Manifold collide(const Polygon& polygon, Transform transformA, const Circle& cir
         return manifold;
 
     const float distance = std::sqrt(closest.distanceSqr);
-    Vec2 normal = closest.normal;
-    if (!isInside && distance > kEpsilon)
-        normal = (center - closest.point) * (1.0f / distance);
-    else if (isInside)
-        normal = -normal;
+    Vec2 normal = (center - closest.point) * (1.0f / distance);
+    if (isInside)
+        normal = -closest.normal(worldPolygon);
+    else if (!(distance > kEpsilon))
+        normal = closest.normal(worldPolygon);
 
     const Vec2 contactB = center - normal * circle.radius;
     manifold.normal = normal;
