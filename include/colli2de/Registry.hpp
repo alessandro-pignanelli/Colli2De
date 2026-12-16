@@ -186,6 +186,23 @@ class Registry
         return mTrees[static_cast<size_t>(type)];
     }
 
+    // Pairs ahead of the one tested whose shapes are fetched from memory in the meantime
+    static constexpr size_t shapePrefetchDistance = 8;
+    static constexpr size_t cacheLineSize = 64;
+
+    void prefetchShapes(std::pair<ShapeId, ShapeId> pair) const
+    {
+        const auto prefetchShape = [](const ShapeInstance& shape)
+        {
+            const auto* bytes = reinterpret_cast<const char*>(&shape);
+            for (size_t offset = 0; offset < sizeof(ShapeInstance); offset += cacheLineSize)
+                __builtin_prefetch(bytes + offset);
+            __builtin_prefetch(bytes + sizeof(ShapeInstance) - 1);
+        };
+        prefetchShape(mShapes[pair.first]);
+        prefetchShape(mShapes[pair.second]);
+    }
+
     void narrowPhaseCollision(ShapeId shapeAId,
                               ShapeId shapeBId,
                               std::vector<EntityCollision>& outCollisionsInfo) const;
@@ -727,9 +744,15 @@ void Registry<EntityId, Method>::narrowPhaseCollisions(std::vector<std::pair<Sha
 {
     // NOTE: collisions are already sorted when passed to this function
 
+    for (size_t i = 0; i < std::min(shapePrefetchDistance, collisions.size()); ++i)
+        prefetchShapes(collisions[i]);
+
     narrowPhaseCollision(collisions[0].first, collisions[0].second, outCollisionsInfo);
     for (size_t i = 1; i < collisions.size(); i++)
     {
+        if (i + shapePrefetchDistance < collisions.size())
+            prefetchShapes(collisions[i + shapePrefetchDistance]);
+
         // Skip duplicates
         if ((collisions[i].first == collisions[i - 1].first && collisions[i].second == collisions[i - 1].second) ||
             (collisions[i].first == collisions[i - 1].second && collisions[i].second == collisions[i - 1].first))
