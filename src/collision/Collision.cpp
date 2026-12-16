@@ -345,16 +345,34 @@ static void clipWithPlane(const ClipPolygon& input, Vec2 point, Vec2 normal, Cli
     }
 }
 
-static void polygonIntersection(const WorldPolygon& polygonA, const WorldPolygon& polygonB, ClipPolygon& result)
+static ClipPolygon& polygonIntersection(const WorldPolygon& polygonA,
+                                        const WorldPolygon& polygonB,
+                                        std::array<ClipPolygon, 2>& buffers)
 {
-    result.count = polygonA.count;
-    std::copy_n(polygonA.vertices.begin(), polygonA.count, result.vertices.begin());
+    buffers[0].count = polygonA.count;
+    std::copy_n(polygonA.vertices.begin(), polygonA.count, buffers[0].vertices.begin());
 
-    ClipPolygon clipped;
-    for (uint8_t i = 0; i < polygonB.count && result.count != 0; ++i)
+    size_t current = 0;
+    for (uint8_t i = 0; i < polygonB.count && buffers[current].count != 0; ++i)
     {
-        clipWithPlane(result, polygonB.vertices[i], polygonB.normals[i], clipped);
-        std::swap(result, clipped);
+        clipWithPlane(buffers[current], polygonB.vertices[i], polygonB.normals[i], buffers[1 - current]);
+        current = 1 - current;
+    }
+    return buffers[current];
+}
+
+// The manifold keeps the lowest contacts in lexicographic order, so only those are moved to the front
+static void moveLowestVerticesToFront(ClipPolygon& polygon)
+{
+    for (size_t front = 0; front < std::min<size_t>(polygon.count, MaxManifoldPoints); ++front)
+    {
+        size_t lowest = front;
+        for (size_t i = front + 1; i < polygon.count; ++i)
+        {
+            if (polygon.vertices[i] < polygon.vertices[lowest])
+                lowest = i;
+        }
+        std::swap(polygon.vertices[front], polygon.vertices[lowest]);
     }
 }
 
@@ -419,8 +437,8 @@ static Manifold collide(const WorldPolygon& polygonA,
         return manifold;
     manifold.normal = normal;
 
-    ClipPolygon contactVertices;
-    polygonIntersection(polygonA, polygonB, contactVertices);
+    std::array<ClipPolygon, 2> clipBuffers;
+    ClipPolygon& contactVertices = polygonIntersection(polygonA, polygonB, clipBuffers);
     if (contactVertices.count == 0)
     {
         setManifoldPoint(manifold, 0, (vertexAverage(polygonA) + vertexAverage(polygonB)) * 0.5f, transforms);
@@ -429,7 +447,7 @@ static Manifold collide(const WorldPolygon& polygonA,
         return manifold;
     }
 
-    std::sort(contactVertices.vertices.begin(), contactVertices.vertices.begin() + contactVertices.count);
+    moveLowestVerticesToFront(contactVertices);
 
     const size_t count = std::min<size_t>(contactVertices.count, MaxManifoldPoints);
     for (size_t i = 0; i < count; ++i)
