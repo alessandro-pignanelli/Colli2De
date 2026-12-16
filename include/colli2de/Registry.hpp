@@ -16,6 +16,8 @@
 
 #include <tsl/robin_map.h>
 #include <algorithm>
+#include <array>
+#include <thread>
 #include <variant>
 #include <vector>
 
@@ -217,9 +219,24 @@ class Registry
     void narrowPhaseCollisions(ShapeId shapeQueried,
                                std::vector<ShapeId, Allocator>& collisions,
                                std::vector<EntityCollision>& outCollisionsInfo) const;
+    using PairRange = std::pair<size_t, size_t>;
     template <typename Allocator>
-    void narrowPhaseCollisions(std::vector<std::pair<ShapeId, ShapeId>, Allocator>& collisions,
+    void narrowPhaseCollisions(const std::vector<std::pair<ShapeId, ShapeId>, Allocator>& collisions,
+                               PairRange range,
                                std::vector<EntityCollision>& outCollisionsInfo) const;
+    // Tests the pairs in the range of the concatenation of the sorted pair lists
+    template <typename PairLists>
+    void narrowPhaseCollisions(const PairLists& pairLists,
+                               PairRange range,
+                               std::vector<EntityCollision>& outCollisionsInfo) const;
+    // Splits the pairs among threads, then joins their collisions in the order a single thread finds them
+    template <typename PairLists>
+    void parallelNarrowPhaseCollisions(const PairLists& pairLists,
+                                       std::vector<EntityCollision>& outCollisionsInfo) const;
+    template <typename PairLists>
+    static size_t totalPairCount(const PairLists& pairLists);
+
+    static constexpr size_t narrowPhaseThreadCount = 4;
 
     template <IsShape Shape>
     static void moveDynamicShape(ShapeInstance& shapeInstance,
@@ -598,11 +615,10 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
     else
         C2D_RUN_AND_WAIT(dynamicVsStatic, dynamicVsDynamic, bulletVsStatic, bulletVsDynamic, bulletVsBullet);
 
-    for (size_t i = 0; i < 5; ++i)
-    {
-        if (!collisions[i].empty())
-            narrowPhaseCollisions(collisions[i], collisionsInfo);
-    }
+    if (runInParallel)
+        parallelNarrowPhaseCollisions(collisions, collisionsInfo);
+    else
+        narrowPhaseCollisions(collisions, {0, totalPairCount(collisions)}, collisionsInfo);
 
     mPreviousAllCollisionsCount = collisionsInfo.size();
     return collisionsInfo;
@@ -758,27 +774,80 @@ void Registry<EntityId, Method>::narrowPhaseCollision(ShapeId shapeAId,
 
 template <typename EntityId, PartitioningMethod Method>
 template <typename Allocator>
-void Registry<EntityId, Method>::narrowPhaseCollisions(std::vector<std::pair<ShapeId, ShapeId>, Allocator>& collisions,
-                                                       std::vector<EntityCollision>& outCollisionsInfo) const
+void Registry<EntityId, Method>::narrowPhaseCollisions(
+    const std::vector<std::pair<ShapeId, ShapeId>, Allocator>& collisions,
+    PairRange range,
+    std::vector<EntityCollision>& outCollisionsInfo) const
 {
     // NOTE: collisions are already sorted when passed to this function
-
-    for (size_t i = 0; i < std::min(shapePrefetchDistance, collisions.size()); ++i)
+    const auto [begin, end] = range;
+    for (size_t i = begin; i < std::min(begin + shapePrefetchDistance, end); ++i)
         prefetchShapes(collisions[i]);
 
-    narrowPhaseCollision(collisions[0].first, collisions[0].second, outCollisionsInfo);
-    for (size_t i = 1; i < collisions.size(); i++)
+    for (size_t i = begin; i < end; i++)
     {
-        if (i + shapePrefetchDistance < collisions.size())
+        if (i + shapePrefetchDistance < end)
             prefetchShapes(collisions[i + shapePrefetchDistance]);
 
         // Skip duplicates
-        if ((collisions[i].first == collisions[i - 1].first && collisions[i].second == collisions[i - 1].second) ||
-            (collisions[i].first == collisions[i - 1].second && collisions[i].second == collisions[i - 1].first))
+        if (i > 0 &&
+            ((collisions[i].first == collisions[i - 1].first && collisions[i].second == collisions[i - 1].second) ||
+             (collisions[i].first == collisions[i - 1].second && collisions[i].second == collisions[i - 1].first)))
             continue;
 
         narrowPhaseCollision(collisions[i].first, collisions[i].second, outCollisionsInfo);
     }
+}
+
+template <typename EntityId, PartitioningMethod Method>
+template <typename PairLists>
+void Registry<EntityId, Method>::narrowPhaseCollisions(const PairLists& pairLists,
+                                                       PairRange range,
+                                                       std::vector<EntityCollision>& outCollisionsInfo) const
+{
+    size_t listStart = 0;
+    for (const auto& pairs : pairLists)
+    {
+        const size_t listEnd = listStart + pairs.size();
+        const size_t begin = std::max(range.first, listStart);
+        const size_t end = std::min(range.second, listEnd);
+        if (begin < end)
+            narrowPhaseCollisions(pairs, {begin - listStart, end - listStart}, outCollisionsInfo);
+        listStart = listEnd;
+    }
+}
+
+template <typename EntityId, PartitioningMethod Method>
+template <typename PairLists>
+void Registry<EntityId, Method>::parallelNarrowPhaseCollisions(const PairLists& pairLists,
+                                                               std::vector<EntityCollision>& outCollisionsInfo) const
+{
+    const size_t pairCount = totalPairCount(pairLists);
+    const auto rangeOf = [pairCount](size_t part) -> PairRange
+    { return {pairCount * part / narrowPhaseThreadCount, pairCount * (part + 1) / narrowPhaseThreadCount}; };
+
+    std::array<std::vector<EntityCollision>, narrowPhaseThreadCount> partCollisions;
+    std::vector<std::thread> threads;
+    threads.reserve(narrowPhaseThreadCount - 1);
+    for (size_t part = 1; part < narrowPhaseThreadCount; ++part)
+        threads.emplace_back([&, part]() { narrowPhaseCollisions(pairLists, rangeOf(part), partCollisions[part]); });
+
+    narrowPhaseCollisions(pairLists, rangeOf(0), outCollisionsInfo);
+    for (size_t part = 1; part < narrowPhaseThreadCount; ++part)
+    {
+        threads[part - 1].join();
+        outCollisionsInfo.insert(outCollisionsInfo.end(), partCollisions[part].begin(), partCollisions[part].end());
+    }
+}
+
+template <typename EntityId, PartitioningMethod Method>
+template <typename PairLists>
+size_t Registry<EntityId, Method>::totalPairCount(const PairLists& pairLists)
+{
+    size_t pairCount = 0;
+    for (const auto& pairs : pairLists)
+        pairCount += pairs.size();
+    return pairCount;
 }
 
 template <typename EntityId, PartitioningMethod Method>
