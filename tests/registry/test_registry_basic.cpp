@@ -538,3 +538,44 @@ TEST_CASE("Registry | Bullet manifolds point from entity A to entity B", "[Regis
         checkOrientation(collisions[0]);
     }
 }
+
+namespace
+{
+
+template <typename RegistryType>
+void populateLargeMixedWorld(RegistryType& registry)
+{
+    // Enough shapes for the registry to search the pairs on several threads
+    constexpr int entityCount = 12'000;
+    for (int id = 0; id < entityCount; ++id)
+    {
+        const BodyType type = id % 17 == 0 ? BodyType::Bullet : id % 4 == 0 ? BodyType::Static : BodyType::Dynamic;
+        const Vec2 position{static_cast<float>((id * 7919) % 400), static_cast<float>((id * 104729) % 300)};
+        registry.createEntity(id, type, Transform(position));
+        if (id % 3 == 0)
+            registry.addShape(id, makeRectangle({0.0f, 0.0f}, 1.5f, 1.0f));
+        else
+            registry.addShape(id, Circle{{0.0f, 0.0f}, 1.2f});
+        if (type != BodyType::Static)
+            registry.moveEntity(id, Translation(0.8f, -0.6f));
+    }
+}
+
+} // namespace
+
+TEST_CASE("Registry with partitioning | Colliding pairs of large worlds match without partitioning",
+          "[Registry][Grid]")
+{
+    Registry<int, PartitioningMethod::Grid> gridRegistry(16);
+    Registry<int> registry;
+    populateLargeMixedWorld(gridRegistry);
+    populateLargeMixedWorld(registry);
+
+    const auto gridPairs = gridRegistry.getCollidingPairs();
+    const auto pairs = registry.getCollidingPairs();
+
+    CHECK_FALSE(pairs.empty());
+    CHECK(uniqueShapePairs(gridPairs).size() == gridPairs.size());
+    CHECK(uniqueShapePairs(pairs).size() == pairs.size());
+    CHECK(uniqueShapePairs(gridPairs) == uniqueShapePairs(pairs));
+}

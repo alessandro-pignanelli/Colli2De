@@ -567,3 +567,38 @@ TEST_CASE("BroadPhaseTree batchQuery with multiple threads", "[BroadPhaseTree][B
         CHECK(hits == expected);
     }
 }
+
+TEST_CASE("BroadPhaseTree | findAllCollisions over cell ranges covers the whole grid once",
+          "[BroadPhaseTree][BroadPhaseCollisions]")
+{
+    BroadPhaseTree<uint32_t> tree(10);
+    BroadPhaseTree<uint32_t> otherTree(10);
+    for (uint32_t i = 0; i < 200; ++i)
+    {
+        const Vec2 position{static_cast<float>((i * 37) % 97) - 40.0f, static_cast<float>((i * 53) % 89) - 40.0f};
+        tree.addProxy(i, AABB{position, position + Vec2{4.0f, 3.0f}});
+        otherTree.addProxy(i + 1000, AABB{position + Vec2{1.0f, 2.0f}, position + Vec2{6.0f, 5.0f}});
+    }
+
+    using Pairs = std::multiset<std::pair<uint32_t, uint32_t>>;
+    Pairs expectedSelf;
+    Pairs expectedOther;
+    tree.findAllCollisions([&](uint32_t a, uint32_t b) { expectedSelf.emplace(a, b); });
+    tree.findAllCollisions(otherTree, [&](uint32_t a, uint32_t b) { expectedOther.emplace(a, b); });
+    REQUIRE(tree.cellCount() > 3);
+
+    Pairs splitSelf;
+    Pairs splitOther;
+    const size_t cellCount = tree.cellCount();
+    const std::vector<std::pair<size_t, size_t>> ranges{{0, 1}, {1, cellCount / 2}, {cellCount / 2, cellCount}};
+    for (const auto& range : ranges)
+    {
+        tree.findAllCollisions(range, [&](uint32_t a, uint32_t b) { splitSelf.emplace(a, b); });
+        tree.findAllCollisions(otherTree, range, [&](uint32_t a, uint32_t b) { splitOther.emplace(a, b); });
+    }
+
+    CHECK_FALSE(expectedSelf.empty());
+    CHECK_FALSE(expectedOther.empty());
+    CHECK(splitSelf == expectedSelf);
+    CHECK(splitOther == expectedOther);
+}

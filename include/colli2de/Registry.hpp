@@ -16,6 +16,7 @@
 
 #include <tsl/robin_map.h>
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <thread>
 #include <variant>
@@ -237,6 +238,26 @@ class Registry
     static size_t totalPairCount(const PairLists& pairLists);
 
     static constexpr size_t narrowPhaseThreadCount = 4;
+
+    using PairList = std::vector<std::pair<ShapeId, ShapeId>>;
+    using BodyTypePair = std::pair<BodyType, BodyType>;
+    static constexpr std::array<BodyTypePair, 5> candidatePairSearches{{
+        {BodyType::Dynamic, BodyType::Static},
+        {BodyType::Dynamic, BodyType::Dynamic},
+        {BodyType::Bullet, BodyType::Static},
+        {BodyType::Bullet, BodyType::Dynamic},
+        {BodyType::Bullet, BodyType::Bullet},
+    }};
+    static constexpr size_t gridCellPartsPerSearch = 4;
+    static constexpr size_t gridSearchThreadCount = 5;
+
+    // Splits every search among threads by grid cells, then sorts the pairs each search found
+    std::array<PairList, candidatePairSearches.size()> findGridCandidatePairsInParallel() const
+        requires(Method == PartitioningMethod::Grid);
+    void findGridCandidatePairs(BodyTypePair search, PairRange cellRange, PairList& outPairs) const
+        requires(Method == PartitioningMethod::Grid);
+    template <typename Task>
+    static void runTasksInParallel(size_t taskCount, size_t threadCount, const Task& task);
 
     template <IsShape Shape>
     static void moveDynamicShape(ShapeInstance& shapeInstance,
@@ -537,6 +558,15 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
     collisionsInfo.reserve(mPreviousAllCollisionsCount + 10);
 
     const bool runInParallel = mShapes.size() > 9'000;
+    if constexpr (Method == PartitioningMethod::Grid)
+    {
+        if (runInParallel)
+        {
+            parallelNarrowPhaseCollisions(findGridCandidatePairsInParallel(), collisionsInfo);
+            mPreviousAllCollisionsCount = collisionsInfo.size();
+            return collisionsInfo;
+        }
+    }
 
     std::vector<std::pmr::unsynchronized_pool_resource> poolResource(runInParallel ? 5 : 1);
 
@@ -838,6 +868,78 @@ void Registry<EntityId, Method>::parallelNarrowPhaseCollisions(const PairLists& 
         threads[part - 1].join();
         outCollisionsInfo.insert(outCollisionsInfo.end(), partCollisions[part].begin(), partCollisions[part].end());
     }
+}
+
+template <typename EntityId, PartitioningMethod Method>
+auto Registry<EntityId, Method>::findGridCandidatePairsInParallel() const
+    -> std::array<PairList, candidatePairSearches.size()>
+    requires(Method == PartitioningMethod::Grid)
+{
+    std::array<std::array<PairList, gridCellPartsPerSearch>, candidatePairSearches.size()> searchParts;
+    const auto findPart = [&](size_t task)
+    {
+        const size_t searchIndex = task / gridCellPartsPerSearch;
+        const size_t part = task % gridCellPartsPerSearch;
+        const BodyTypePair search = candidatePairSearches[searchIndex];
+        const size_t cellCount = treeFor(search.first).cellCount();
+        const PairRange cellRange{cellCount * part / gridCellPartsPerSearch,
+                                  cellCount * (part + 1) / gridCellPartsPerSearch};
+        findGridCandidatePairs(search, cellRange, searchParts[searchIndex][part]);
+    };
+    runTasksInParallel(candidatePairSearches.size() * gridCellPartsPerSearch, gridSearchThreadCount, findPart);
+
+    // A pair overlapping several grid cells is found once per cell: sorting makes the duplicates adjacent
+    std::array<PairList, candidatePairSearches.size()> searchPairs;
+    const auto joinAndSort = [&](size_t searchIndex)
+    {
+        auto& pairs = searchPairs[searchIndex];
+        pairs.reserve(totalPairCount(searchParts[searchIndex]));
+        for (const PairList& partPairs : searchParts[searchIndex])
+            pairs.insert(pairs.end(), partPairs.begin(), partPairs.end());
+        sortIdPairs(pairs);
+    };
+    runTasksInParallel(candidatePairSearches.size(), gridSearchThreadCount, joinAndSort);
+    return searchPairs;
+}
+
+template <typename EntityId, PartitioningMethod Method>
+void Registry<EntityId, Method>::findGridCandidatePairs(BodyTypePair search,
+                                                        PairRange cellRange,
+                                                        PairList& outPairs) const
+    requires(Method == PartitioningMethod::Grid)
+{
+    const auto& tree = treeFor(search.first);
+    if (search.first == search.second)
+    {
+        tree.findAllCollisions(cellRange,
+                               [&](ShapeId shapeAId, ShapeId shapeBId)
+                               { outPairs.emplace_back(std::min(shapeAId, shapeBId), std::max(shapeAId, shapeBId)); });
+        return;
+    }
+
+    tree.findAllCollisions(treeFor(search.second),
+                           cellRange,
+                           [&](ShapeId shapeAId, ShapeId shapeBId) { outPairs.emplace_back(shapeAId, shapeBId); });
+}
+
+template <typename EntityId, PartitioningMethod Method>
+template <typename Task>
+void Registry<EntityId, Method>::runTasksInParallel(size_t taskCount, size_t threadCount, const Task& task)
+{
+    std::atomic<size_t> nextTask{0};
+    const auto runTasks = [&]()
+    {
+        for (size_t taskIndex = nextTask++; taskIndex < taskCount; taskIndex = nextTask++)
+            task(taskIndex);
+    };
+
+    std::vector<std::thread> threads;
+    threads.reserve(threadCount - 1);
+    for (size_t i = 1; i < threadCount; ++i)
+        threads.emplace_back(runTasks);
+    runTasks();
+    for (auto& thread : threads)
+        thread.join();
 }
 
 template <typename EntityId, PartitioningMethod Method>

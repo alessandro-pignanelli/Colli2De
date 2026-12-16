@@ -213,6 +213,18 @@ class BroadPhaseTree
     void findAllCollisions(Callback&& callback) const;
     template <typename Callback>
     void findAllCollisions(const BroadPhaseTree<IdType>& other, Callback&& callback) const;
+    // The same searches over the cell BVHs in [first, second) only, to split them among threads
+    using CellRange = std::pair<size_t, size_t>;
+    template <typename Callback>
+    void findAllCollisions(CellRange cellRange, Callback&& callback) const;
+    template <typename Callback>
+    void findAllCollisions(const BroadPhaseTree<IdType>& other, CellRange cellRange, Callback&& callback) const;
+
+    // Number of cell BVHs the cell ranges index, including the free ones
+    size_t cellCount() const
+    {
+        return mBvhs.size();
+    }
 
     // Raycast queries
     std::optional<RaycastInfo<IdType>> firstHitRaycast(
@@ -510,7 +522,21 @@ template <typename IdType>
 template <typename Callback>
 void BroadPhaseTree<IdType>::findAllCollisions(Callback&& callback) const
 {
-    for (size_t i = 0; i < mBvhs.size(); i++)
+    findAllCollisions(CellRange{0, mBvhs.size()}, callback);
+}
+
+template <typename IdType>
+template <typename Callback>
+void BroadPhaseTree<IdType>::findAllCollisions(const BroadPhaseTree<IdType>& other, Callback&& callback) const
+{
+    findAllCollisions(other, CellRange{0, mBvhs.size()}, callback);
+}
+
+template <typename IdType>
+template <typename Callback>
+void BroadPhaseTree<IdType>::findAllCollisions(CellRange cellRange, Callback&& callback) const
+{
+    for (size_t i = cellRange.first; i < cellRange.second; i++)
     {
         const auto& bvh = mBvhs[i].second;
         bvh.findAllCollisions(callback);
@@ -519,9 +545,11 @@ void BroadPhaseTree<IdType>::findAllCollisions(Callback&& callback) const
 
 template <typename IdType>
 template <typename Callback>
-void BroadPhaseTree<IdType>::findAllCollisions(const BroadPhaseTree<IdType>& other, Callback&& callback) const
+void BroadPhaseTree<IdType>::findAllCollisions(const BroadPhaseTree<IdType>& other,
+                                               CellRange cellRange,
+                                               Callback&& callback) const
 {
-    for (size_t i = 0; i < mBvhs.size(); ++i)
+    for (size_t i = cellRange.first; i < cellRange.second; ++i)
     {
         const auto& cell = mBvhs[i].first;
         const auto& bvh = mBvhs[i].second;
