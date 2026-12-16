@@ -212,10 +212,29 @@ class DynamicBVH
     template <typename Callback>
     void findAllCollisionsRecursive(NodeIndex nodeIdx, Callback& callback) const;
 
-    // Depth-first traversal of the nodes matching the mask. visitNode(const BVHNode&) returns whether
-    // the node's subtree has to be explored; leaves are reported to visitNode as well.
-    template <typename VisitNode>
-    void traverse(BitMaskType maskBits, VisitNode&& visitNode) const;
+    template <typename Hit>
+    struct TraversalEntry
+    {
+        NodeIndex index;
+        Hit hit;
+    };
+
+    // Depth-first traversal (second child first) of the nodes matching the mask and accepted by
+    // testNode(const BVHNode&, Hit&). visitNode(const BVHNode&, const Hit&) is called in the order of a plain
+    // depth-first traversal and returns whether the node's subtree has to be explored.
+    template <typename Hit, typename TestNode, typename VisitNode>
+    void traverse(BitMaskType maskBits, TestNode&& testNode, VisitNode&& visitNode) const;
+    template <typename Hit>
+    void pushAndPrefetch(TraversalStack<TraversalEntry<Hit>>& stack, TraversalEntry<Hit> entry) const;
+
+    // Starts loading the children of a node that is about to be stacked, so they are cached once it is popped
+    void prefetchChildren(const BVHNode<IdType>& node) const
+    {
+        if (node.isLeaf())
+            return;
+        __builtin_prefetch(&mNodes[node.mChild1Index]);
+        __builtin_prefetch(&mNodes[node.mChild2Index]);
+    }
 
     template <typename RayType>
     std::optional<RaycastInfo> firstHitRaycastImpl(RayType ray, BitMaskType maskBits, float maxTime) const;
@@ -903,45 +922,76 @@ auto DynamicBVH<IdType>::leavesView() const
            std::views::transform([](const auto& node) { return std::pair<IdType, AABB>{node.mId, node.mBoundingBox}; });
 }
 
+// The children of a node are tested before being stacked, so the loads of both overlap. A plain traversal pops the
+// second child first, then the first one once the second subtree is done: the leaves hit are visited right away when
+// nothing has to come before them, and the rest is stacked.
 template <typename IdType>
-template <typename VisitNode>
-void DynamicBVH<IdType>::traverse(BitMaskType maskBits, VisitNode&& visitNode) const
+template <typename Hit, typename TestNode, typename VisitNode>
+void DynamicBVH<IdType>::traverse(BitMaskType maskBits, TestNode&& testNode, VisitNode&& visitNode) const
 {
     if (mRootIndex == INVALID_NODE_INDEX)
         return;
 
-    TraversalStack<NodeIndex> stack;
-    stack.push(mRootIndex);
+    // Collision detected only if the node's categoryBits match the maskBits
+    const auto isHit = [&](TraversalEntry<Hit>& entry)
+    {
+        const auto& node = mNodes[entry.index];
+        return node.matchesMask(maskBits) && testNode(node, entry.hit);
+    };
+
+    TraversalStack<TraversalEntry<Hit>> stack;
+    if (TraversalEntry<Hit> root{mRootIndex, {}}; isHit(root))
+        stack.push(root);
 
     while (!stack.empty())
     {
-        const auto& node = mNodes[stack.pop()];
-
-        // Collision detected only if the node's categoryBits match the maskBits
-        if (!node.matchesMask(maskBits))
-            continue;
-        if (!visitNode(node) || node.isLeaf())
+        const TraversalEntry<Hit> entry = stack.pop();
+        const auto& node = mNodes[entry.index];
+        if (!visitNode(node, entry.hit) || node.isLeaf())
             continue;
 
-        stack.push(node.mChild1Index);
-        stack.push(node.mChild2Index);
+        TraversalEntry<Hit> child1{node.mChild1Index, {}};
+        TraversalEntry<Hit> child2{node.mChild2Index, {}};
+        const bool isHit1 = isHit(child1);
+        const bool isHit2 = isHit(child2);
+        const bool isExpanding2 = isHit2 && !mNodes[child2.index].isLeaf();
+        const bool isVisitingLeaf1Now = isHit1 && mNodes[child1.index].isLeaf() && !isExpanding2;
+        if (isHit1 && !isVisitingLeaf1Now)
+            pushAndPrefetch(stack, child1);
+        if (isExpanding2)
+            pushAndPrefetch(stack, child2);
+        else if (isHit2)
+            visitNode(mNodes[child2.index], child2.hit);
+        if (isVisitingLeaf1Now)
+            visitNode(mNodes[child1.index], child1.hit);
     }
+}
+
+template <typename IdType>
+template <typename Hit>
+void DynamicBVH<IdType>::pushAndPrefetch(TraversalStack<TraversalEntry<Hit>>& stack, TraversalEntry<Hit> entry) const
+{
+    stack.push(entry);
+    prefetchChildren(mNodes[entry.index]);
 }
 
 template <typename IdType>
 template <typename OnLeaf>
 void DynamicBVH<IdType>::queryLeaves(AABB queryAABB, BitMaskType maskBits, OnLeaf&& onLeaf) const
 {
-    traverse(maskBits,
-             [&](const BVHNode<IdType>& node)
-             {
-                 // Skip the whole subtree (since it is contained in the node's AABB)
-                 if (!node.mBoundingBox.intersects(queryAABB))
-                     return false;
-                 if (node.isLeaf())
-                     onLeaf(node);
-                 return true;
-             });
+    struct NoHitData
+    {
+    };
+    traverse<NoHitData>(
+        maskBits,
+        // Skip the whole subtree (since it is contained in the node's AABB)
+        [&](const BVHNode<IdType>& node, NoHitData&) { return node.mBoundingBox.intersects(queryAABB); },
+        [&](const BVHNode<IdType>& node, NoHitData)
+        {
+            if (node.isLeaf())
+                onLeaf(node);
+            return true;
+        });
 }
 
 template <typename IdType>
@@ -986,22 +1036,40 @@ void DynamicBVH<IdType>::batchQuery(const std::vector<std::pair<AABB, BitMaskTyp
                      });
 }
 
+// The hits are collected in a set, so the traversal order does not matter: leaves are reported as soon as their
+// parent is reached and only internal nodes are stacked
 template <typename IdType>
 template <typename RayType>
 void DynamicBVH<IdType>::piercingRaycastImpl(RayType ray, std::set<RaycastInfo>& hits, BitMaskType maskBits) const
 {
+    if (mRootIndex == INVALID_NODE_INDEX)
+        return;
+
     const PrecomputedRay precomputedRay(ray);
-    traverse(maskBits,
-             [&](const BVHNode<IdType>& node)
-             {
-                 float entryTime;
-                 float exitTime;
-                 if (!precomputedRay.intersects(node.mBoundingBox, entryTime, exitTime))
-                     return false;
-                 if (node.isLeaf())
-                     hits.insert(RaycastInfo::fromRay(node.mId, ray, entryTime, exitTime));
-                 return true;
-             });
+    TraversalStack<NodeIndex> stack;
+    const auto visit = [&](NodeIndex index)
+    {
+        const auto& node = mNodes[index];
+        float entryTime;
+        float exitTime;
+        if (!node.matchesMask(maskBits) || !precomputedRay.intersects(node.mBoundingBox, entryTime, exitTime))
+            return;
+        if (node.isLeaf())
+            hits.insert(RaycastInfo::fromRay(node.mId, ray, entryTime, exitTime));
+        else
+        {
+            stack.push(index);
+            prefetchChildren(node);
+        }
+    };
+
+    visit(mRootIndex);
+    while (!stack.empty())
+    {
+        const auto& node = mNodes[stack.pop()];
+        visit(node.mChild1Index);
+        visit(node.mChild2Index);
+    }
 }
 
 template <typename IdType>
@@ -1009,28 +1077,30 @@ template <typename RayType>
 std::optional<typename DynamicBVH<IdType>::RaycastInfo> DynamicBVH<IdType>::firstHitRaycastImpl(
     RayType ray, BitMaskType maskBits, float maxTime) const
 {
+    struct RayHit
+    {
+        float entryTime;
+        float exitTime;
+    };
     std::optional<RaycastInfo> firstHit;
     float firstHitTime = maxTime;
-
     const PrecomputedRay precomputedRay(ray);
-    traverse(maskBits,
-             [&](const BVHNode<IdType>& node)
-             {
-                 float entryTime;
-                 float exitTime;
-                 if (!precomputedRay.intersects(node.mBoundingBox, entryTime, exitTime))
-                     return false;
-                 // Children are contained in this node, so they cannot be entered earlier than it
-                 if (entryTime >= firstHitTime)
-                     return false;
-                 if (node.isLeaf())
-                 {
-                     firstHitTime = entryTime;
-                     firstHit = RaycastInfo::fromRay(node.mId, ray, entryTime, exitTime);
-                 }
-                 return true;
-             });
-
+    traverse<RayHit>(
+        maskBits,
+        [&](const BVHNode<IdType>& node, RayHit& hit)
+        { return precomputedRay.intersects(node.mBoundingBox, hit.entryTime, hit.exitTime); },
+        [&](const BVHNode<IdType>& node, RayHit hit)
+        {
+            // Children are contained in this node, so they cannot be entered earlier than it
+            if (hit.entryTime >= firstHitTime)
+                return false;
+            if (node.isLeaf())
+            {
+                firstHitTime = hit.entryTime;
+                firstHit = RaycastInfo::fromRay(node.mId, ray, hit.entryTime, hit.exitTime);
+            }
+            return true;
+        });
     return firstHit;
 }
 
@@ -1038,19 +1108,27 @@ template <typename IdType>
 template <IsRay RayType, typename Callback>
 float DynamicBVH<IdType>::raycast(RayType ray, Callback&& callback, BitMaskType maskBits, float maxTime) const
 {
+    struct EntryTime
+    {
+        float value;
+    };
     const PrecomputedRay precomputedRay(ray);
-    traverse(maskBits,
-             [&](const BVHNode<IdType>& node)
-             {
-                 float entryTime;
-                 float exitTime;
-                 // Children are contained in this node, so they cannot be entered earlier than it
-                 if (!precomputedRay.intersects(node.mBoundingBox, entryTime, exitTime) || entryTime > maxTime)
-                     return false;
-                 if (node.isLeaf())
-                     maxTime = callback(node.mId, entryTime);
-                 return true;
-             });
+    traverse<EntryTime>(
+        maskBits,
+        [&](const BVHNode<IdType>& node, EntryTime& entryTime)
+        {
+            float exitTime;
+            return precomputedRay.intersects(node.mBoundingBox, entryTime.value, exitTime);
+        },
+        [&](const BVHNode<IdType>& node, EntryTime entryTime)
+        {
+            // Children are contained in their node, so they cannot be entered earlier than it
+            if (entryTime.value > maxTime)
+                return false;
+            if (node.isLeaf())
+                maxTime = callback(node.mId, entryTime.value);
+            return true;
+        });
     return maxTime;
 }
 
