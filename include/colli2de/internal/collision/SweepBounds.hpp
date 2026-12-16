@@ -97,7 +97,7 @@ inline float rotationScaledRadius(Rotation rotation, float radius)
 }
 
 template <IsShape Shape>
-SweptDisc staticBoundingDisc(const Shape& shape, Transform transform)
+[[gnu::always_inline]] inline SweptDisc staticBoundingDisc(const Shape& shape, Transform transform)
 {
     const BoundingDisc disc = boundingDisc(shape);
     const Vec2 center = transform.apply(disc.center);
@@ -107,16 +107,19 @@ SweptDisc staticBoundingDisc(const Shape& shape, Transform transform)
 
 // The rotation of the motion moves the disc center by at most the chord of the turn, bounded by the turn angle
 template <IsShape Shape>
-SweptDisc sweptBoundingDisc(const Shape& shape, Transform startTransform, Transform endTransform)
+[[gnu::always_inline]] inline SweptDisc sweptBoundingDisc(const Shape& shape,
+                                                          Transform startTransform,
+                                                          Transform endTransform)
 {
     const BoundingDisc disc = boundingDisc(shape);
     const float startAngle = startTransform.rotation.angleRadians;
     const float turnAngle = endTransform.rotation.angleRadians - startAngle;
     const Rotation startRotation = startAngle == 0.0f ? Rotation{} : Rotation{startAngle};
     const Vec2 start = startRotation.apply(disc.center) + startTransform.translation;
-    const float startDrift = (startTransform.apply(disc.center) - start).length();
+    const float startDrift = manhattanLength(startTransform.apply(disc.center) - start);
     const float turnBound = std::abs(turnAngle) + sweepBoundsAngleSlack * (std::abs(startAngle) + std::abs(turnAngle));
-    const float turnDrift = disc.center.length() * (turnBound > sweepBoundsMaxChord ? sweepBoundsMaxChord : turnBound);
+    const float turnDrift =
+        manhattanLength(disc.center) * (turnBound > sweepBoundsMaxChord ? sweepBoundsMaxChord : turnBound);
     const float radius = rotationScaledRadius(startTransform.rotation, disc.radius) + startDrift + turnDrift;
     const Vec2 displacement = endTransform.translation - startTransform.translation;
     const float magnitude = manhattanLength(start) + manhattanLength(displacement) + manhattanLength(disc.center) +
