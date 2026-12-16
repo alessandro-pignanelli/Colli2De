@@ -119,11 +119,16 @@ class Registry
     {
         ShapeVariant mShape;
         AABB mBoundingBox;
-        BitMaskType mCategoryBits = {1};
-        BitMaskType mMaskBits = {~0ull};
         std::pair<uint8_t, uint8_t> mMoveFncIndices;
         uint8_t mTranslateFncIndex;
         bool mIsActive = true;
+        // Copies of the owner entity state, so that the narrow phase reads a single record per shape. The previous
+        // transform is only kept up to date for bullets
+        BodyType mEntityType = BodyType::Static;
+        Transform mEntityTransform{};
+        Transform mEntityPreviousTransform{};
+        BitMaskType mCategoryBits = {1};
+        BitMaskType mMaskBits = {~0ull};
 
         void serialize(std::ostream& out) const;
         static ShapeInstance deserialize(std::istream& in);
@@ -206,6 +211,8 @@ class Registry
     void narrowPhaseCollision(ShapeId shapeAId,
                               ShapeId shapeBId,
                               std::vector<EntityCollision>& outCollisionsInfo) const;
+    // The copies of the entity state in the shapes are not serialized
+    void restoreShapeEntityStates();
     template <typename Allocator>
     void narrowPhaseCollisions(ShapeId shapeQueried,
                                std::vector<ShapeId, Allocator>& collisions,
@@ -324,16 +331,22 @@ ShapeId Registry<EntityId, Method>::addShape(EntityId entityId,
     const auto shapeAABB = computeAABB(shape, entity.mTransform);
     const auto treeHandle = tree.addProxy(shapeId, shapeAABB, categoryBits, maskBits);
 
+    const Transform previousTransform =
+        entity.mType == BodyType::Bullet ? mBulletPreviousTransforms.at(entityId) : entity.mTransform;
+
     if (reuseShapeId)
     {
         mShapeEntity[shapeId] = entityId;
         mShapes[shapeId] = ShapeInstance{
             .mShape = shape,
             .mBoundingBox = shapeAABB,
-            .mCategoryBits = categoryBits,
-            .mMaskBits = maskBits,
             .mMoveFncIndices = {static_cast<uint8_t>(entity.mType), static_cast<uint8_t>(shape.getType())},
             .mTranslateFncIndex = static_cast<uint8_t>(entity.mType),
+            .mEntityType = entity.mType,
+            .mEntityTransform = entity.mTransform,
+            .mEntityPreviousTransform = previousTransform,
+            .mCategoryBits = categoryBits,
+            .mMaskBits = maskBits,
         };
         mShapeTreeHandles[shapeId] = treeHandle;
         entity.mShapeIds.push_back(shapeId);
@@ -344,10 +357,13 @@ ShapeId Registry<EntityId, Method>::addShape(EntityId entityId,
         mShapes.emplace_back(ShapeInstance{
             .mShape = shape,
             .mBoundingBox = shapeAABB,
-            .mCategoryBits = categoryBits,
-            .mMaskBits = maskBits,
             .mMoveFncIndices = {static_cast<uint8_t>(entity.mType), static_cast<uint8_t>(shape.getType())},
             .mTranslateFncIndex = static_cast<uint8_t>(entity.mType),
+            .mEntityType = entity.mType,
+            .mEntityTransform = entity.mTransform,
+            .mEntityPreviousTransform = previousTransform,
+            .mCategoryBits = categoryBits,
+            .mMaskBits = maskBits,
         });
         mShapeTreeHandles.push_back(treeHandle);
         entity.mShapeIds.push_back(shapeId);
@@ -418,6 +434,9 @@ void Registry<EntityId, Method>::teleportEntity(EntityId entityId, const Transfo
         const auto treeHandle = mShapeTreeHandles[shapeId];
         auto& shape = mShapes[shapeId];
         mMoveFnc[shape.mMoveFncIndices.first][shape.mMoveFncIndices.second](shape, transform, tree, treeHandle);
+        if (entity.mType == BodyType::Bullet)
+            shape.mEntityPreviousTransform = entity.mTransform;
+        shape.mEntityTransform = transform;
     }
 
     if (entity.mType == BodyType::Bullet)
@@ -446,6 +465,7 @@ void Registry<EntityId, Method>::moveEntity(EntityId entityId, const Transform& 
     if (entity.mType == BodyType::Bullet)
         mBulletPreviousTransforms.at(entityId) = entity.mTransform;
 
+    const Transform previousTransform = entity.mTransform;
     entity.mTransform += delta;
 
     for (const auto shapeId : entity.mShapeIds)
@@ -454,6 +474,9 @@ void Registry<EntityId, Method>::moveEntity(EntityId entityId, const Transform& 
         const auto treeHandle = mShapeTreeHandles[shapeId];
         auto& shape = mShapes[shapeId];
         mMoveFnc[shape.mMoveFncIndices.first][shape.mMoveFncIndices.second](shape, entity.mTransform, tree, treeHandle);
+        if (entity.mType == BodyType::Bullet)
+            shape.mEntityPreviousTransform = previousTransform;
+        shape.mEntityTransform = entity.mTransform;
     }
 }
 
@@ -464,18 +487,22 @@ void Registry<EntityId, Method>::moveEntity(EntityId id, Translation deltaTransl
     auto& entity = mEntities.at(id);
     auto& tree = treeFor(entity.mType);
 
+    if (entity.mType == BodyType::Bullet)
+        mBulletPreviousTransforms.at(id) = entity.mTransform;
+
+    const Transform previousTransform = entity.mTransform;
+    entity.mTransform.translation += deltaTranslation;
+
     for (const auto shapeId : entity.mShapeIds)
     {
         C2D_DEBUG_ASSERT(shapeId < mShapes.size(), "Shape ID out of bounds");
         const auto treeHandle = mShapeTreeHandles[shapeId];
         auto& shape = mShapes[shapeId];
         mTranslateFnc[shape.mTranslateFncIndex](shape, deltaTranslation, tree, treeHandle);
+        if (entity.mType == BodyType::Bullet)
+            shape.mEntityPreviousTransform = previousTransform;
+        shape.mEntityTransform = entity.mTransform;
     }
-
-    if (entity.mType == BodyType::Bullet)
-        mBulletPreviousTransforms.at(id) = entity.mTransform;
-
-    entity.mTransform.translation += deltaTranslation;
 }
 
 template <typename EntityId, PartitioningMethod Method>
@@ -657,64 +684,56 @@ void Registry<EntityId, Method>::narrowPhaseCollision(ShapeId shapeAId,
 {
     const auto entityAId = mShapeEntity[shapeAId];
     const auto entityBId = mShapeEntity[shapeBId];
-    const auto& entityA = mEntities.at(entityAId);
-    const auto& entityB = mEntities.at(entityBId);
-    const auto& entityAShape = mShapes[shapeAId];
-    const auto& entityBShape = mShapes[shapeBId];
+    const auto& shapeA = mShapes[shapeAId];
+    const auto& shapeB = mShapes[shapeBId];
 
     // Skip self-collision
     if (entityAId == entityBId)
         return;
 
-    if (!entityAShape.mIsActive || !entityBShape.mIsActive)
+    if (!shapeA.mIsActive || !shapeB.mIsActive)
         return;
 
     std::optional<Manifold> manifold;
 
     // Sweep for bullets
-    if (entityA.mType == BodyType::Bullet && entityB.mType == BodyType::Bullet)
+    if (shapeA.mEntityType == BodyType::Bullet && shapeB.mEntityType == BodyType::Bullet)
     {
-        const auto& previousTransform = mBulletPreviousTransforms.at(entityAId);
-        const auto& otherPreviousTransform = mBulletPreviousTransforms.at(entityBId);
         manifold = std::visit(
             [&](const auto& queryShapeConcrete, const auto& otherShapeConcrete)
             {
                 const auto sweepCollision = c2d::sweep(queryShapeConcrete,
-                                                       previousTransform,
-                                                       entityA.mTransform,
+                                                       shapeA.mEntityPreviousTransform,
+                                                       shapeA.mEntityTransform,
                                                        otherShapeConcrete,
-                                                       otherPreviousTransform,
-                                                       entityB.mTransform);
+                                                       shapeB.mEntityPreviousTransform,
+                                                       shapeB.mEntityTransform);
                 return sweepCollision ? std::make_optional(sweepCollision->manifold) : std::nullopt;
             },
-            entityAShape.mShape,
-            entityBShape.mShape);
+            shapeA.mShape,
+            shapeB.mShape);
     }
-    else if (entityA.mType == BodyType::Bullet || entityB.mType == BodyType::Bullet)
+    else if (shapeA.mEntityType == BodyType::Bullet || shapeB.mEntityType == BodyType::Bullet)
     {
-        const auto& bulletEntity = (entityA.mType == BodyType::Bullet) ? entityA : entityB;
-        const auto& bulletEntityId = (entityA.mType == BodyType::Bullet) ? entityAId : entityBId;
-        const auto& otherEntity = (entityA.mType == BodyType::Bullet) ? entityB : entityA;
-        const auto& bulletPreviousTransform = mBulletPreviousTransforms.at(bulletEntityId);
-        const auto& bulletCurrentTransform = bulletEntity.mTransform;
-        const auto& bulletShape = (entityA.mType == BodyType::Bullet) ? entityAShape : entityBShape;
-        const auto& otherShape = (entityA.mType == BodyType::Bullet) ? entityBShape : entityAShape;
+        const bool isBulletA = shapeA.mEntityType == BodyType::Bullet;
+        const auto& bulletShape = isBulletA ? shapeA : shapeB;
+        const auto& otherShape = isBulletA ? shapeB : shapeA;
 
         manifold = std::visit(
             [&](const auto& bulletShapeConcrete, const auto& otherShapeConcrete)
             {
                 const auto sweepCollision = c2d::sweep(bulletShapeConcrete,
-                                                       bulletPreviousTransform,
-                                                       bulletCurrentTransform,
+                                                       bulletShape.mEntityPreviousTransform,
+                                                       bulletShape.mEntityTransform,
                                                        otherShapeConcrete,
-                                                       otherEntity.mTransform);
+                                                       otherShape.mEntityTransform);
                 return sweepCollision ? std::make_optional(sweepCollision->manifold) : std::nullopt;
             },
             bulletShape.mShape,
             otherShape.mShape);
 
         // The sweep is computed from the bullet: turn the manifold around when the bullet is entity B
-        if (manifold && entityB.mType == BodyType::Bullet)
+        if (manifold && !isBulletA)
             manifold->reverse();
     }
     else
@@ -722,12 +741,12 @@ void Registry<EntityId, Method>::narrowPhaseCollision(ShapeId shapeAId,
         manifold = std::visit(
             [&](const auto& queryShapeConcrete, const auto& otherShapeConcrete)
             {
-                const Manifold collision =
-                    c2d::collide(queryShapeConcrete, entityA.mTransform, otherShapeConcrete, entityB.mTransform);
+                const Manifold collision = c2d::collide(
+                    queryShapeConcrete, shapeA.mEntityTransform, otherShapeConcrete, shapeB.mEntityTransform);
                 return collision.isColliding() ? std::make_optional(collision) : std::nullopt;
             },
-            entityAShape.mShape,
-            entityBShape.mShape);
+            shapeA.mShape,
+            shapeB.mShape);
     }
 
     if (!manifold)
@@ -906,15 +925,13 @@ std::optional<std::pair<float, float>> Registry<EntityId, Method>::narrowPhaseRa
     if (!shape.mIsActive)
         return std::nullopt;
 
-    const auto entityId = mShapeEntity[shapeId];
-    const auto& entity = mEntities.at(entityId);
-    if (entity.mType != BodyType::Bullet)
-        return std::visit([&](const auto& shapeConcrete) { return raycast(shapeConcrete, entity.mTransform, ray); },
+    if (shape.mEntityType != BodyType::Bullet)
+        return std::visit([&](const auto& shapeConcrete)
+                          { return raycast(shapeConcrete, shape.mEntityTransform, ray); },
                           shape.mShape);
 
-    const auto& previousTransform = mBulletPreviousTransforms.at(entityId);
     return std::visit([&](const auto& shapeConcrete)
-                      { return sweep(shapeConcrete, previousTransform, entity.mTransform, ray); },
+                      { return sweep(shapeConcrete, shape.mEntityPreviousTransform, shape.mEntityTransform, ray); },
                       shape.mShape);
 }
 
@@ -1160,8 +1177,26 @@ Registry<EntityId, Method> Registry<EntityId, Method>::deserialize(std::istream&
     }
 
     reader(registry.mPreviousAllCollisionsCount);
+    registry.restoreShapeEntityStates();
 
     return registry;
+}
+
+template <typename EntityId, PartitioningMethod Method>
+void Registry<EntityId, Method>::restoreShapeEntityStates()
+{
+    for (const auto& [entityId, entity] : mEntities)
+    {
+        const Transform previousTransform =
+            entity.mType == BodyType::Bullet ? mBulletPreviousTransforms.at(entityId) : entity.mTransform;
+        for (const auto shapeId : entity.mShapeIds)
+        {
+            auto& shape = mShapes[shapeId];
+            shape.mEntityTransform = entity.mTransform;
+            shape.mEntityPreviousTransform = previousTransform;
+            shape.mEntityType = entity.mType;
+        }
+    }
 }
 
 #ifdef C2D_USE_CEREAL
@@ -1259,6 +1294,7 @@ void Registry<EntityId, Method>::load(Archive& archive)
     }
 
     archive(mPreviousAllCollisionsCount);
+    restoreShapeEntityStates();
 }
 #endif
 
