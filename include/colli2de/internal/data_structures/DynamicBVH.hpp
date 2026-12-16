@@ -236,8 +236,20 @@ class DynamicBVH
         __builtin_prefetch(&mNodes[node.mChild2Index]);
     }
 
+    struct RayCandidate
+    {
+        NodeIndex index;
+        float entryTime;
+        float exitTime;
+    };
+
     template <typename RayType>
     std::optional<RaycastInfo> firstHitRaycastImpl(RayType ray, BitMaskType maskBits, float maxTime) const;
+    void pushNearestChildLast(TraversalStack<NodeIndex>& stack, const BVHNode<IdType>& node, Vec2 origin) const;
+    bool isBetterHit(const RayCandidate& candidate, const RayCandidate& best) const;
+    bool precedesInTraversal(NodeIndex firstLeaf, NodeIndex secondLeaf) const;
+    int32_t depthOf(NodeIndex index) const;
+
     template <typename RayType>
     void piercingRaycastImpl(RayType ray, std::set<RaycastInfo>& hits, BitMaskType maskBits) const;
 
@@ -1072,36 +1084,104 @@ void DynamicBVH<IdType>::piercingRaycastImpl(RayType ray, std::set<RaycastInfo>&
     }
 }
 
+// The first hit is the leaf entered first; among leaves entered at the same time, the one a depth-first traversal
+// visiting the second child first reaches first. This does not depend on the traversal order, so the child closest
+// to the ray start is explored first (as in Box2D) and the search narrows fast.
 template <typename IdType>
 template <typename RayType>
 std::optional<typename DynamicBVH<IdType>::RaycastInfo> DynamicBVH<IdType>::firstHitRaycastImpl(
     RayType ray, BitMaskType maskBits, float maxTime) const
 {
-    struct RayHit
-    {
-        float entryTime;
-        float exitTime;
-    };
-    std::optional<RaycastInfo> firstHit;
-    float firstHitTime = maxTime;
+    if (mRootIndex == INVALID_NODE_INDEX)
+        return std::nullopt;
+
     const PrecomputedRay precomputedRay(ray);
-    traverse<RayHit>(
-        maskBits,
-        [&](const BVHNode<IdType>& node, RayHit& hit)
-        { return precomputedRay.intersects(node.mBoundingBox, hit.entryTime, hit.exitTime); },
-        [&](const BVHNode<IdType>& node, RayHit hit)
-        {
-            // Children are contained in this node, so they cannot be entered earlier than it
-            if (hit.entryTime >= firstHitTime)
-                return false;
-            if (node.isLeaf())
-            {
-                firstHitTime = hit.entryTime;
-                firstHit = RaycastInfo::fromRay(node.mId, ray, hit.entryTime, hit.exitTime);
-            }
-            return true;
-        });
-    return firstHit;
+    RayCandidate best{INVALID_NODE_INDEX, maxTime, maxTime};
+    TraversalStack<NodeIndex> stack;
+    stack.push(mRootIndex);
+    while (!stack.empty())
+    {
+        RayCandidate candidate{stack.pop(), 0.0f, 0.0f};
+        const auto& node = mNodes[candidate.index];
+        // Children are contained in their node, so they cannot be entered earlier than it
+        if (!node.matchesMask(maskBits) ||
+            !precomputedRay.intersects(node.mBoundingBox, candidate.entryTime, candidate.exitTime) ||
+            candidate.entryTime > best.entryTime)
+            continue;
+
+        if (!node.isLeaf())
+            pushNearestChildLast(stack, node, ray.start);
+        else if (isBetterHit(candidate, best))
+            best = candidate;
+    }
+
+    if (best.index == INVALID_NODE_INDEX)
+        return std::nullopt;
+    return RaycastInfo::fromRay(mNodes[best.index].mId, ray, best.entryTime, best.exitTime);
+}
+
+// Stacks the children of a node so the one whose center is closest to the origin is popped first
+template <typename IdType>
+void DynamicBVH<IdType>::pushNearestChildLast(TraversalStack<NodeIndex>& stack,
+                                              const BVHNode<IdType>& node,
+                                              Vec2 origin) const
+{
+    const auto& child1 = mNodes[node.mChild1Index];
+    const auto& child2 = mNodes[node.mChild2Index];
+    prefetchChildren(child1);
+    prefetchChildren(child2);
+
+    const float distanceSqr1 = (child1.mBoundingBox.center() - origin).lengthSqr();
+    const float distanceSqr2 = (child2.mBoundingBox.center() - origin).lengthSqr();
+    if (distanceSqr1 < distanceSqr2)
+    {
+        stack.push(node.mChild2Index);
+        stack.push(node.mChild1Index);
+    }
+    else
+    {
+        stack.push(node.mChild1Index);
+        stack.push(node.mChild2Index);
+    }
+}
+
+template <typename IdType>
+bool DynamicBVH<IdType>::isBetterHit(const RayCandidate& candidate, const RayCandidate& best) const
+{
+    if (candidate.entryTime != best.entryTime)
+        return candidate.entryTime < best.entryTime;
+    return best.index != INVALID_NODE_INDEX && precedesInTraversal(candidate.index, best.index);
+}
+
+// Whether a depth-first traversal visiting the second child first reaches firstLeaf before secondLeaf
+template <typename IdType>
+bool DynamicBVH<IdType>::precedesInTraversal(NodeIndex firstLeaf, NodeIndex secondLeaf) const
+{
+    NodeIndex first = firstLeaf;
+    NodeIndex second = secondLeaf;
+    int32_t firstDepth = depthOf(first);
+    int32_t secondDepth = depthOf(second);
+    for (; firstDepth > secondDepth; --firstDepth)
+        first = mNodes[first].mParentIndex;
+    for (; secondDepth > firstDepth; --secondDepth)
+        second = mNodes[second].mParentIndex;
+
+    while (mNodes[first].mParentIndex != mNodes[second].mParentIndex)
+    {
+        first = mNodes[first].mParentIndex;
+        second = mNodes[second].mParentIndex;
+    }
+    return mNodes[mNodes[first].mParentIndex].mChild2Index == first;
+}
+
+template <typename IdType>
+int32_t DynamicBVH<IdType>::depthOf(NodeIndex index) const
+{
+    int32_t depth = 0;
+    for (NodeIndex current = mNodes[index].mParentIndex; current != INVALID_NODE_INDEX;
+         current = mNodes[current].mParentIndex)
+        ++depth;
+    return depth;
 }
 
 template <typename IdType>
