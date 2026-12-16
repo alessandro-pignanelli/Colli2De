@@ -5,6 +5,15 @@
 #include <cmath>
 #include <limits>
 
+#if defined(__has_builtin)
+#if __has_builtin(__builtin_unpredictable)
+#define C2D_UNPREDICTABLE(condition) __builtin_unpredictable(condition)
+#endif
+#endif
+#ifndef C2D_UNPREDICTABLE
+#define C2D_UNPREDICTABLE(condition) (condition)
+#endif
+
 namespace c2d
 {
 
@@ -25,11 +34,9 @@ std::optional<std::pair<float, float>> raycast(const Circle& circle, Transform t
         return std::nullopt;
     }
 
-    if (startDistanceSq > 0.0f && startProjection > 0.0f)
-        return std::nullopt;
-
+    const bool startsOutsideMovingAway = startDistanceSq > 0.0f && startProjection > 0.0f;
     const float discriminant = startProjection * startProjection - directionLengthSq * startDistanceSq;
-    if (discriminant < 0.0f)
+    if (C2D_UNPREDICTABLE(startsOutsideMovingAway || discriminant < 0.0f))
         return std::nullopt;
 
     const float root = std::sqrt(discriminant);
@@ -67,11 +74,9 @@ std::optional<std::pair<float, float>> raycast(const Circle& circle, Transform t
         return std::nullopt;
     }
 
-    if (startDistanceSq > 0.0f && startProjection > 0.0f)
-        return std::nullopt;
-
+    const bool startsOutsideMovingAway = startDistanceSq > 0.0f && startProjection > 0.0f;
     const float discriminant = startProjection * startProjection - directionLengthSq * startDistanceSq;
-    if (discriminant < 0.0f)
+    if (C2D_UNPREDICTABLE(startsOutsideMovingAway || discriminant < 0.0f))
         return std::nullopt;
 
     const float root = std::sqrt(discriminant);
