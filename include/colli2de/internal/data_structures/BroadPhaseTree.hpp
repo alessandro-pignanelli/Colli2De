@@ -112,30 +112,49 @@ enum class FirstHitPrecision
     FirstCell,
 };
 
+// Handle of a proxy in the BVH of a cell it overlaps
+struct CellHandle
+{
+    GridCell cell;
+    NodeIndex handle;
+    // The BVH of a cell keeps its index while it holds proxies, so it is stable while the proxy stays in the cell
+    uint32_t bvhIndex;
+
+    bool operator==(const CellHandle& other) const = default;
+};
+
 // Handles of a proxy in the BVH of each cell it overlaps, sorted by cell. Most proxies overlap very few cells, so a
 // flat vector beats a node based map, and moving a proxy across cells reuses its storage instead of allocating.
 class CellHandles
 {
   public:
-    using value_type = std::pair<GridCell, NodeIndex>;
+    using value_type = CellHandle;
     using const_iterator = std::vector<value_type>::const_iterator;
 
-    void emplace(GridCell cell, NodeIndex handle)
+    void emplace(GridCell cell, NodeIndex handle, size_t bvhIndex)
     {
-        mHandles.emplace(lowerBound(cell), cell, handle);
+        mHandles.emplace(lowerBound(cell), CellHandle{cell, handle, static_cast<uint32_t>(bvhIndex)});
     }
 
     const_iterator find(GridCell cell) const
     {
         const auto it = lowerBound(cell);
-        return it != mHandles.end() && it->first == cell ? it : mHandles.end();
+        return it != mHandles.end() && it->cell == cell ? it : mHandles.end();
     }
 
-    NodeIndex at(GridCell cell) const
+    const CellHandle& at(GridCell cell) const
     {
         const auto it = find(cell);
         C2D_DEBUG_ASSERT(it != mHandles.end());
-        return it->second;
+        return *it;
+    }
+
+    // Sets the BVH index of every cell again, as bvhIndexOf(cell)
+    template <typename BvhIndexOf>
+    void reassignBvhIndices(const BvhIndexOf& bvhIndexOf)
+    {
+        for (CellHandle& entry : mHandles)
+            entry.bvhIndex = static_cast<uint32_t>(bvhIndexOf(entry.cell));
     }
 
     void erase(const_iterator it)
@@ -170,7 +189,7 @@ class CellHandles
 
     std::vector<value_type>::const_iterator lowerBound(GridCell cell) const
     {
-        const auto isBefore = [](const value_type& entry, GridCell key) { return entry.first < key; };
+        const auto isBefore = [](const value_type& entry, GridCell key) { return entry.cell < key; };
         return std::lower_bound(mHandles.begin(), mHandles.end(), cell, isBefore);
     }
 };
@@ -285,6 +304,8 @@ class BroadPhaseTree
     // The margin is not part of the serialized grid, to keep its format: every cell BVH stores it. A grid that never
     // held a proxy has no BVH and gets the default margin back
     void restoreFatAABBMargin();
+    // The BVH indices of the proxy cells are not part of the serialized grid: they are found from the regions
+    void restoreCellBvhIndices();
     template <IsRay RayType>
     std::optional<RaycastInfo<IdType>> firstHitRaycastImpl(RayType ray,
                                                            BitMaskType maskBits,
@@ -361,7 +382,7 @@ BroadPhaseTreeHandle BroadPhaseTree<IdType>::addProxy(IdType entityId,
 
                     // Proxy stores the BVH handle for each cell (region) it belongs to
                     const auto bvhHandle = bvh.addProxy(entityId, boundingBox, categoryBits, maskBits);
-                    proxy.mBvhHandles.emplace(cell, bvhHandle);
+                    proxy.mBvhHandles.emplace(cell, bvhHandle, bvhIndex);
                 });
 
     return treeHandle;
@@ -375,9 +396,8 @@ void BroadPhaseTree<IdType>::removeProxy(BroadPhaseTreeHandle handle)
     Proxy& proxy = mProxies.at(handle);
 
     // Remove the proxy from all regions it belongs to
-    for (const auto& [cell, bvhHandle] : proxy.mBvhHandles)
+    for (const auto& [cell, bvhHandle, bvhIndex] : proxy.mBvhHandles)
     {
-        const size_t bvhIndex = mRegions.at(cell);
         auto& bvh = mBvhs[bvhIndex].second;
         bvh.removeProxy(bvhHandle);
 
@@ -411,11 +431,8 @@ void BroadPhaseTree<IdType>::moveProxy(BroadPhaseTreeHandle handle, AABB boundin
     const bool isSameCellRange = oldMinCell == newMinCell && oldMaxCell == newMaxCell;
     if (isSameCellRange)
     {
-        for (const auto& [cell, bvhHandle] : proxy.mBvhHandles)
-        {
-            size_t bvhIndex = mRegions.at(cell);
+        for (const auto& [cell, bvhHandle, bvhIndex] : proxy.mBvhHandles)
             mBvhs[bvhIndex].second.moveProxy(bvhHandle, boundingBox);
-        }
         return;
     }
 
@@ -428,19 +445,17 @@ void BroadPhaseTree<IdType>::moveProxy(BroadPhaseTreeHandle handle, AABB boundin
         // Proxy stores the BVH handle for each cell (region) it belongs to
         auto& proxy = mProxies.at(handle);
         const auto bvhHandle = bvh.addProxy(proxy.mEntityId, boundingBox, proxy.mCategoryBits, proxy.mMaskBits);
-        proxy.mBvhHandles.emplace(cell, bvhHandle);
+        proxy.mBvhHandles.emplace(cell, bvhHandle, bvhIndex);
     };
     const auto removeFromCell = [this, handle](GridCell cell)
     {
-        // Remove the proxy from the region
-        const size_t bvhIndex = mRegions.at(cell);
-        auto& bvh = mBvhs[bvhIndex].second;
-
         // Destroy the proxy from the BVH in that region and remove the bvh handle
         auto& proxy = mProxies.at(handle);
         const auto bvhHandleInRegion = proxy.mBvhHandles.find(cell);
         C2D_DEBUG_ASSERT(bvhHandleInRegion != proxy.mBvhHandles.end());
-        bvh.removeProxy(bvhHandleInRegion->second);
+        const size_t bvhIndex = bvhHandleInRegion->bvhIndex;
+        auto& bvh = mBvhs[bvhIndex].second;
+        bvh.removeProxy(bvhHandleInRegion->handle);
         proxy.mBvhHandles.erase(bvhHandleInRegion);
 
         if (bvh.size() == 0)
@@ -452,10 +467,8 @@ void BroadPhaseTree<IdType>::moveProxy(BroadPhaseTreeHandle handle, AABB boundin
     const auto moveSameCell = [this, handle, boundingBox](GridCell cell)
     {
         // If the proxy is still in the same cell, just update the BVH
-        const size_t bvhIndex = mRegions.at(cell);
-        auto& bvh = mBvhs[bvhIndex].second;
-        const auto& proxy = mProxies.at(handle);
-        bvh.moveProxy(proxy.mBvhHandles.at(cell), boundingBox);
+        const auto& cellHandle = mProxies.at(handle).mBvhHandles.at(cell);
+        mBvhs[cellHandle.bvhIndex].second.moveProxy(cellHandle.handle, boundingBox);
     };
 
     const int32_t minX = std::min(oldMinCell.x, newMinCell.x);
@@ -660,6 +673,13 @@ void BroadPhaseTree<IdType>::restoreFatAABBMargin()
 }
 
 template <typename IdType>
+void BroadPhaseTree<IdType>::restoreCellBvhIndices()
+{
+    for (Proxy& proxy : mProxies)
+        proxy.mBvhHandles.reassignBvhIndices([this](GridCell cell) { return mRegions.at(cell); });
+}
+
+template <typename IdType>
 void BroadPhaseTree<IdType>::extendOccupiedCells(GridCell cell)
 {
     mMinOccupiedCell = {std::min(mMinOccupiedCell.x, cell.x), std::min(mMinOccupiedCell.y, cell.y)};
@@ -853,6 +873,7 @@ BroadPhaseTree<IdType> BroadPhaseTree<IdType>::deserialize(std::istream& in)
         tree.mRegions.emplace(cell, bvhIndex);
         tree.extendOccupiedCells(cell);
     }
+    tree.restoreCellBvhIndices();
 
     // Read BVHs
     size_t bvhsSize;
@@ -911,6 +932,7 @@ void BroadPhaseTree<IdType>::serialize(Archive& archive)
     mRegions = decltype(mRegions)(orderedRegions.begin(), orderedRegions.end());
     for (const auto& [cell, bvhIndex] : orderedRegions)
         extendOccupiedCells(cell);
+    restoreCellBvhIndices();
     archive(mBvhs);
     restoreFatAABBMargin();
     archive(mBvhFreeList);
@@ -935,7 +957,7 @@ void BroadPhaseTree<IdType>::Proxy::serialize(std::ostream& out) const
     writer(bvhHandlesSize);
 
     // Write bvhHandles
-    for (const auto& [cell, nodeIndex] : mBvhHandles)
+    for (const auto& [cell, nodeIndex, bvhIndex] : mBvhHandles)
     {
         writer(cell.x);
         writer(cell.y);
@@ -970,7 +992,8 @@ typename BroadPhaseTree<IdType>::Proxy BroadPhaseTree<IdType>::Proxy::deserializ
         NodeIndex nodeIndex;
         reader(nodeIndex);
 
-        proxy.mBvhHandles.emplace(cell, nodeIndex);
+        // The BVH indices are known once the regions are read
+        proxy.mBvhHandles.emplace(cell, nodeIndex, 0);
     }
 
     return proxy;
@@ -982,11 +1005,14 @@ template <IsCerealArchive Archive>
 void BroadPhaseTree<IdType>::Proxy::serialize(Archive& archive)
 {
     // Archived as an ordered map, which cereal supports
-    std::map<GridCell, NodeIndex> bvhHandles(mBvhHandles.begin(), mBvhHandles.end());
+    std::map<GridCell, NodeIndex> bvhHandles;
+    for (const auto& [cell, handle, bvhIndex] : mBvhHandles)
+        bvhHandles.emplace(cell, handle);
     archive(mEntityId, mBoundingBox, mCategoryBits, mMaskBits, bvhHandles);
+    // The BVH indices are known once the regions are archived
     mBvhHandles.clear();
     for (const auto& [cell, handle] : bvhHandles)
-        mBvhHandles.emplace(cell, handle);
+        mBvhHandles.emplace(cell, handle, 0);
 }
 #endif
 
