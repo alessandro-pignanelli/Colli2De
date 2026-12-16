@@ -232,8 +232,8 @@ class DynamicBVH
     {
         if (node.isLeaf())
             return;
-        __builtin_prefetch(&mNodes[node.mChild1Index]);
-        __builtin_prefetch(&mNodes[node.mChild2Index]);
+        prefetchForRead(&mNodes[node.mChild1Index]);
+        prefetchForRead(&mNodes[node.mChild2Index]);
     }
 
     struct RayCandidate

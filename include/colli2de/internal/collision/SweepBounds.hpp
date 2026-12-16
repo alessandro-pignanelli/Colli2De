@@ -3,6 +3,7 @@
 #include <colli2de/Ray.hpp>
 #include <colli2de/Shapes.hpp>
 #include <colli2de/Transform.hpp>
+#include <colli2de/internal/utils/Methods.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -97,7 +98,7 @@ inline float rotationScaledRadius(Rotation rotation, float radius)
 }
 
 template <IsShape Shape>
-[[gnu::always_inline]] inline SweptDisc staticBoundingDisc(const Shape& shape, Transform transform)
+C2D_ALWAYS_INLINE SweptDisc staticBoundingDisc(const Shape& shape, Transform transform)
 {
     const BoundingDisc disc = boundingDisc(shape);
     const Vec2 center = transform.apply(disc.center);
@@ -107,9 +108,7 @@ template <IsShape Shape>
 
 // The rotation of the motion moves the disc center by at most the chord of the turn, bounded by the turn angle
 template <IsShape Shape>
-[[gnu::always_inline]] inline SweptDisc sweptBoundingDisc(const Shape& shape,
-                                                          Transform startTransform,
-                                                          Transform endTransform)
+C2D_ALWAYS_INLINE SweptDisc sweptBoundingDisc(const Shape& shape, Transform startTransform, Transform endTransform)
 {
     const BoundingDisc disc = boundingDisc(shape);
     const float startAngle = startTransform.rotation.angleRadians;

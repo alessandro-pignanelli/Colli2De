@@ -204,8 +204,8 @@ class Registry
         {
             const auto* bytes = reinterpret_cast<const char*>(&shape);
             for (size_t offset = 0; offset < sizeof(ShapeInstance); offset += cacheLineSize)
-                __builtin_prefetch(bytes + offset);
-            __builtin_prefetch(bytes + sizeof(ShapeInstance) - 1);
+                prefetchForRead(bytes + offset);
+            prefetchForRead(bytes + sizeof(ShapeInstance) - 1);
         };
         prefetchShape(mShapes[pair.first]);
         prefetchShape(mShapes[pair.second]);

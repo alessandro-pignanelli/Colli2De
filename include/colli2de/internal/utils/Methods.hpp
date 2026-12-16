@@ -51,8 +51,22 @@ inline constexpr bool float_equals(double val1, double val2, double epsilon = 1e
         std::apply([](auto&&... fns) { (std::forward<decltype(fns)>(fns)(), ...); }, _tasks);                          \
     } while (0)
 
+#if defined(_MSC_VER) && !defined(__clang__)
+#define C2D_ALWAYS_INLINE __forceinline
+#else
+#define C2D_ALWAYS_INLINE [[gnu::always_inline]] inline
+#endif
+
 namespace c2d
 {
+
+inline void prefetchForRead([[maybe_unused]] const void* address)
+{
+#if defined(__GNUC__) || defined(__clang__)
+    __builtin_prefetch(address);
+#endif
+}
+
 struct _Empty
 {
 };
