@@ -657,11 +657,10 @@ struct SegmentPolygonClosestPoints
     void keepIfCloser(Vec2 segmentPoint, Vec2 polygonPoint)
     {
         const float candidateSqr = (polygonPoint - segmentPoint).lengthSqr();
-        if (candidateSqr >= distanceSqr)
-            return;
-        distanceSqr = candidateSqr;
-        onSegment = segmentPoint;
-        onPolygon = polygonPoint;
+        const bool isCloser = candidateSqr < distanceSqr;
+        distanceSqr = isCloser ? candidateSqr : distanceSqr;
+        onSegment = isCloser ? segmentPoint : onSegment;
+        onPolygon = isCloser ? polygonPoint : onPolygon;
     }
 };
 
@@ -673,7 +672,7 @@ static SegmentPolygonClosestPoints closestPoints(const WorldCapsule& capsule, co
     for (uint8_t i = 0; i < polygon.count; ++i)
     {
         const Vec2 v1 = polygon.vertices[i];
-        const Vec2 v2 = polygon.vertices[(i + 1) % polygon.count];
+        const Vec2 v2 = polygon.vertices[i + 1 == polygon.count ? 0 : i + 1];
         closest.keepIfCloser(capsule.start, edgeClosestPoint(v1, v2, capsule.start, edgeParam));
         closest.keepIfCloser(capsule.end, edgeClosestPoint(v1, v2, capsule.end, edgeParam));
         closest.keepIfCloser(edgeClosestPoint(capsule.start, capsule.end, v1, edgeParam), v1);
