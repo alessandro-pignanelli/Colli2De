@@ -5,8 +5,13 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <algorithm>
 #include <map>
 #include <set>
+#include <stdexcept>
+#include <thread>
+#include <tuple>
+#include <vector>
 
 using namespace c2d;
 using Catch::Approx;
@@ -578,4 +583,74 @@ TEST_CASE("Registry with partitioning | Colliding pairs of large worlds match wi
     CHECK(uniqueShapePairs(gridPairs).size() == gridPairs.size());
     CHECK(uniqueShapePairs(pairs).size() == pairs.size());
     CHECK(uniqueShapePairs(gridPairs) == uniqueShapePairs(pairs));
+}
+
+namespace
+{
+
+using CollisionSummary = std::tuple<int, int, ShapeId, ShapeId, uint8_t, float, float, float>;
+
+template <typename Collisions>
+std::vector<CollisionSummary> summarize(const Collisions& collisions)
+{
+    std::vector<CollisionSummary> summaries;
+    for (const auto& collision : collisions)
+    {
+        const Manifold& manifold = collision.manifold;
+        summaries.emplace_back(collision.entityA,
+                               collision.entityB,
+                               collision.shapeA,
+                               collision.shapeB,
+                               manifold.pointCount,
+                               manifold.normal.x,
+                               manifold.normal.y,
+                               manifold.points[0].separation);
+    }
+    return summaries;
+}
+
+template <typename RegistryType>
+void checkCollidingPairsMatchOnOneThread(RegistryType& registry)
+{
+    populateLargeMixedWorld(registry);
+    registry.setMaxThreadCount(1);
+    const auto singleThreadPairs = summarize(registry.getCollidingPairs());
+    REQUIRE_FALSE(singleThreadPairs.empty());
+
+    for (const size_t threadCount : {2, 3, 5, 8, 16})
+    {
+        registry.setMaxThreadCount(threadCount);
+        CHECK(registry.getMaxThreadCount() == threadCount);
+        CHECK(summarize(registry.getCollidingPairs()) == singleThreadPairs);
+    }
+}
+
+} // namespace
+
+TEST_CASE("Registry | Uses every hardware thread by default", "[Registry][Threads]")
+{
+    const Registry<int> registry;
+    const Registry<int, PartitioningMethod::Grid> gridRegistry(16);
+    const size_t hardwareThreadCount = std::max(1u, std::thread::hardware_concurrency());
+
+    CHECK(registry.getMaxThreadCount() == hardwareThreadCount);
+    CHECK(gridRegistry.getMaxThreadCount() == hardwareThreadCount);
+}
+
+TEST_CASE("Registry | Rejects a maximum of zero threads", "[Registry][Threads]")
+{
+    Registry<int> registry;
+    CHECK_THROWS_AS(registry.setMaxThreadCount(0), std::invalid_argument);
+}
+
+TEST_CASE("Registry | Colliding pairs do not depend on the thread count", "[Registry][Threads]")
+{
+    Registry<int> registry;
+    checkCollidingPairsMatchOnOneThread(registry);
+}
+
+TEST_CASE("Registry with partitioning | Colliding pairs do not depend on the thread count", "[Registry][Grid][Threads]")
+{
+    Registry<int, PartitioningMethod::Grid> gridRegistry(16);
+    checkCollidingPairsMatchOnOneThread(gridRegistry);
 }

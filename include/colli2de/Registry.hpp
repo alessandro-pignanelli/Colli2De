@@ -16,8 +16,10 @@
 
 #include <tsl/robin_map.h>
 #include <algorithm>
-#include <atomic>
 #include <array>
+#include <atomic>
+#include <functional>
+#include <stdexcept>
 #include <thread>
 #include <variant>
 #include <vector>
@@ -89,6 +91,11 @@ class Registry
 
     size_t size() const;
     void clear();
+
+    // Most threads getCollidingPairs runs on, the calling one included, once the world holds enough shapes for threads
+    // to pay off. With 1, every query runs on the calling thread
+    void setMaxThreadCount(size_t threadCount);
+    size_t getMaxThreadCount() const;
 
     void serialize(std::ostream& out) const;
     static Registry deserialize(std::istream& in);
@@ -183,6 +190,7 @@ class Registry
 
     tsl::robin_map<EntityId, Transform> mBulletPreviousTransforms;
     uint32_t mPreviousAllCollisionsCount = 1024;
+    size_t mMaxThreadCount = std::max(1u, std::thread::hardware_concurrency());
 
     constexpr inline TreeType& treeFor(BodyType type)
     {
@@ -233,11 +241,13 @@ class Registry
     // Splits the pairs among threads, then joins their collisions in the order a single thread finds them
     template <typename PairLists>
     void parallelNarrowPhaseCollisions(const PairLists& pairLists,
+                                       size_t threadCount,
                                        std::vector<EntityCollision>& outCollisionsInfo) const;
     template <typename PairLists>
     static size_t totalPairCount(const PairLists& pairLists);
 
-    static constexpr size_t narrowPhaseThreadCount = 4;
+    // Below this many shapes, starting threads costs more than they save
+    static constexpr size_t minShapeCountForThreads = 9'000;
 
     using PairList = std::vector<std::pair<ShapeId, ShapeId>>;
     using BodyTypePair = std::pair<BodyType, BodyType>;
@@ -249,10 +259,9 @@ class Registry
         {BodyType::Bullet, BodyType::Bullet},
     }};
     static constexpr size_t gridCellPartsPerSearch = 4;
-    static constexpr size_t gridSearchThreadCount = 5;
 
     // Splits every search among threads by grid cells, then sorts the pairs each search found
-    std::array<PairList, candidatePairSearches.size()> findGridCandidatePairsInParallel() const
+    std::array<PairList, candidatePairSearches.size()> findGridCandidatePairsInParallel(size_t threadCount) const
         requires(Method == PartitioningMethod::Grid);
     void findGridCandidatePairs(BodyTypePair search, PairRange cellRange, PairList& outPairs) const
         requires(Method == PartitioningMethod::Grid);
@@ -557,12 +566,13 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
     std::vector<EntityCollision> collisionsInfo;
     collisionsInfo.reserve(mPreviousAllCollisionsCount + 10);
 
-    const bool runInParallel = mShapes.size() > 9'000;
+    const size_t threadCount = mShapes.size() > minShapeCountForThreads ? mMaxThreadCount : 1;
+    const bool runInParallel = threadCount > 1;
     if constexpr (Method == PartitioningMethod::Grid)
     {
         if (runInParallel)
         {
-            parallelNarrowPhaseCollisions(findGridCandidatePairsInParallel(), collisionsInfo);
+            parallelNarrowPhaseCollisions(findGridCandidatePairsInParallel(threadCount), threadCount, collisionsInfo);
             mPreviousAllCollisionsCount = collisionsInfo.size();
             return collisionsInfo;
         }
@@ -640,13 +650,12 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
             sortIdPairs(collisions[4]);
     };
 
-    if (runInParallel)
-        C2D_RUN_PARALLEL_AND_WAIT(dynamicVsStatic, dynamicVsDynamic, bulletVsStatic, bulletVsDynamic, bulletVsBullet);
-    else
-        C2D_RUN_AND_WAIT(dynamicVsStatic, dynamicVsDynamic, bulletVsStatic, bulletVsDynamic, bulletVsBullet);
+    const std::array<std::function<void()>, candidatePairSearches.size()> searches{
+        dynamicVsStatic, dynamicVsDynamic, bulletVsStatic, bulletVsDynamic, bulletVsBullet};
+    runTasksInParallel(searches.size(), threadCount, [&searches](size_t searchIndex) { searches[searchIndex](); });
 
     if (runInParallel)
-        parallelNarrowPhaseCollisions(collisions, collisionsInfo);
+        parallelNarrowPhaseCollisions(collisions, threadCount, collisionsInfo);
     else
         narrowPhaseCollisions(collisions, {0, totalPairCount(collisions)}, collisionsInfo);
 
@@ -850,20 +859,21 @@ void Registry<EntityId, Method>::narrowPhaseCollisions(const PairLists& pairList
 template <typename EntityId, PartitioningMethod Method>
 template <typename PairLists>
 void Registry<EntityId, Method>::parallelNarrowPhaseCollisions(const PairLists& pairLists,
+                                                               size_t threadCount,
                                                                std::vector<EntityCollision>& outCollisionsInfo) const
 {
     const size_t pairCount = totalPairCount(pairLists);
-    const auto rangeOf = [pairCount](size_t part) -> PairRange
-    { return {pairCount * part / narrowPhaseThreadCount, pairCount * (part + 1) / narrowPhaseThreadCount}; };
+    const auto rangeOf = [pairCount, threadCount](size_t part) -> PairRange
+    { return {pairCount * part / threadCount, pairCount * (part + 1) / threadCount}; };
 
-    std::array<std::vector<EntityCollision>, narrowPhaseThreadCount> partCollisions;
+    std::vector<std::vector<EntityCollision>> partCollisions(threadCount);
     std::vector<std::thread> threads;
-    threads.reserve(narrowPhaseThreadCount - 1);
-    for (size_t part = 1; part < narrowPhaseThreadCount; ++part)
+    threads.reserve(threadCount - 1);
+    for (size_t part = 1; part < threadCount; ++part)
         threads.emplace_back([&, part]() { narrowPhaseCollisions(pairLists, rangeOf(part), partCollisions[part]); });
 
     narrowPhaseCollisions(pairLists, rangeOf(0), outCollisionsInfo);
-    for (size_t part = 1; part < narrowPhaseThreadCount; ++part)
+    for (size_t part = 1; part < threadCount; ++part)
     {
         threads[part - 1].join();
         outCollisionsInfo.insert(outCollisionsInfo.end(), partCollisions[part].begin(), partCollisions[part].end());
@@ -871,7 +881,7 @@ void Registry<EntityId, Method>::parallelNarrowPhaseCollisions(const PairLists& 
 }
 
 template <typename EntityId, PartitioningMethod Method>
-auto Registry<EntityId, Method>::findGridCandidatePairsInParallel() const
+auto Registry<EntityId, Method>::findGridCandidatePairsInParallel(size_t threadCount) const
     -> std::array<PairList, candidatePairSearches.size()>
     requires(Method == PartitioningMethod::Grid)
 {
@@ -886,7 +896,7 @@ auto Registry<EntityId, Method>::findGridCandidatePairsInParallel() const
                                   cellCount * (part + 1) / gridCellPartsPerSearch};
         findGridCandidatePairs(search, cellRange, searchParts[searchIndex][part]);
     };
-    runTasksInParallel(candidatePairSearches.size() * gridCellPartsPerSearch, gridSearchThreadCount, findPart);
+    runTasksInParallel(candidatePairSearches.size() * gridCellPartsPerSearch, threadCount, findPart);
 
     // A pair overlapping several grid cells is found once per cell: sorting makes the duplicates adjacent
     std::array<PairList, candidatePairSearches.size()> searchPairs;
@@ -898,7 +908,7 @@ auto Registry<EntityId, Method>::findGridCandidatePairsInParallel() const
             pairs.insert(pairs.end(), partPairs.begin(), partPairs.end());
         sortIdPairs(pairs);
     };
-    runTasksInParallel(candidatePairSearches.size(), gridSearchThreadCount, joinAndSort);
+    runTasksInParallel(candidatePairSearches.size(), threadCount, joinAndSort);
     return searchPairs;
 }
 
@@ -933,9 +943,10 @@ void Registry<EntityId, Method>::runTasksInParallel(size_t taskCount, size_t thr
             task(taskIndex);
     };
 
+    const size_t usedThreadCount = std::max<size_t>(std::min(threadCount, taskCount), 1);
     std::vector<std::thread> threads;
-    threads.reserve(threadCount - 1);
-    for (size_t i = 1; i < threadCount; ++i)
+    threads.reserve(usedThreadCount - 1);
+    for (size_t i = 1; i < usedThreadCount; ++i)
         threads.emplace_back(runTasks);
     runTasks();
     for (auto& thread : threads)
@@ -1194,6 +1205,20 @@ template <typename EntityId, PartitioningMethod Method>
 size_t Registry<EntityId, Method>::size() const
 {
     return mEntities.size();
+}
+
+template <typename EntityId, PartitioningMethod Method>
+void Registry<EntityId, Method>::setMaxThreadCount(size_t threadCount)
+{
+    if (threadCount == 0)
+        throw std::invalid_argument("A registry needs at least one thread");
+    mMaxThreadCount = threadCount;
+}
+
+template <typename EntityId, PartitioningMethod Method>
+size_t Registry<EntityId, Method>::getMaxThreadCount() const
+{
+    return mMaxThreadCount;
 }
 
 template <typename EntityId, PartitioningMethod Method>
