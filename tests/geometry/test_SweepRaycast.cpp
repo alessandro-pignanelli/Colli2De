@@ -42,3 +42,20 @@ TEST_CASE("Capsule sweep against infinite ray", "[Sweep][Raycast][Capsule]")
     REQUIRE(result);
     CHECK(result->second >= result->first);
 }
+
+TEST_CASE("Sweeps report whether a moving shape crosses a ray", "[Sweep][Raycast]")
+{
+    const Circle circle{{0.0f, 0.0f}, 1.0f};
+    const Polygon box = makeRectangle({0.0f, 0.0f}, 0.5f, 0.5f);
+    const Ray ray{{0.0f, -2.0f}, {0.0f, 2.0f}};
+    const InfiniteRay infiniteRay{{0.0f, -2.0f}, {0.0f, 1.0f}};
+    const Transform crossingStart{Vec2{-2.0f, 0.0f}};
+    const Transform crossingEnd{Vec2{2.0f, 0.0f}};
+    const Transform passingStart{Vec2{-2.0f, 4.0f}};
+    const Transform passingEnd{Vec2{2.0f, 4.0f}};
+
+    CHECK(sweepAreColliding(circle, crossingStart, crossingEnd, ray));
+    CHECK(sweepAreColliding(box, crossingStart, crossingEnd, infiniteRay));
+    CHECK_FALSE(sweepAreColliding(circle, passingStart, passingEnd, ray));
+    CHECK(sweepAreColliding(box, passingStart, passingEnd, infiniteRay));
+}

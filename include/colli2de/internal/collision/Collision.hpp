@@ -332,7 +332,7 @@ bool sweepAreColliding(const ShapeA& movingShape, Transform startTransform, Tran
         return false;
 
     const auto isCollidingFunc = [&](const Transform& sweepTransform) -> bool
-    { return raycast(movingShape, sweepTransform, ray); };
+    { return raycast(movingShape, sweepTransform, ray).has_value(); };
 
     return boolSweepHelper(startTransform, endTransform, isCollidingFunc);
 }
