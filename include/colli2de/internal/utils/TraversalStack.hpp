@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <memory>
 
-namespace c2d
+namespace c2d::detail
 {
 
 // LIFO stack for tree traversals: lives on the call stack for typical tree depths and only
@@ -52,4 +52,4 @@ class TraversalStack
     }
 };
 
-} // namespace c2d
+} // namespace c2d::detail

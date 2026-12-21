@@ -277,7 +277,7 @@ constexpr Vec2 Vec2::operator-() const
 
 constexpr bool Vec2::operator==(Vec2 other) const
 {
-    return float_equals(x, other.x) && float_equals(y, other.y);
+    return detail::areNearlyEqual(x, other.x) && detail::areNearlyEqual(y, other.y);
 }
 
 constexpr bool Vec2::operator!=(Vec2 other) const

@@ -10,7 +10,7 @@
 #include <string>
 #include <utility>
 
-namespace c2d
+namespace c2d::detail
 {
 
 struct AABB
@@ -306,20 +306,20 @@ class PrecomputedRay
 
 #ifdef C2D_USE_CEREAL
 template <class Archive>
-void serialize(Archive& archive, c2d::AABB& aabb)
+void serialize(Archive& archive, AABB& aabb)
 {
     archive(aabb.min, aabb.max);
 }
 #endif
 
-} // namespace c2d
+} // namespace c2d::detail
 
 // Specialization for std::formatter to allow formatted output of AABB
 template <>
-struct std::formatter<c2d::AABB> : std::formatter<std::string>
+struct std::formatter<c2d::detail::AABB> : std::formatter<std::string>
 {
     template <typename FormatContext>
-    auto format(c2d::AABB aabb, FormatContext& ctx) const
+    auto format(c2d::detail::AABB aabb, FormatContext& ctx) const
     {
         return std::formatter<std::string>::format(aabb.toString(), ctx);
     }

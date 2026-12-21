@@ -8,6 +8,7 @@
 #include <set>
 
 using namespace c2d;
+using namespace c2d::detail;
 using namespace Catch;
 using BPTRaycastInfo = RaycastInfo<uint32_t>;
 

@@ -7,7 +7,7 @@
 #include <optional>
 #include <utility>
 
-namespace c2d
+namespace c2d::detail
 {
 
 std::optional<std::pair<float, float>> raycast(const Circle& circle, Transform transform, Ray ray);
@@ -44,4 +44,4 @@ std::optional<std::pair<float, float>> sweepRaycast(const Polygon& polygon, Tran
 
 std::optional<std::pair<float, float>> sweepRaycast(const Polygon& polygon, Transform transform, InfiniteRay ray);
 
-} // namespace c2d
+} // namespace c2d::detail

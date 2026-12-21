@@ -7,10 +7,10 @@
 #include <utility>
 #include <vector>
 
-namespace c2d
+namespace c2d::detail
 {
 
-namespace radix_sort_detail
+namespace radix_sort
 {
 
 using IdPair = std::pair<uint32_t, uint32_t>;
@@ -67,14 +67,14 @@ void scatterByDigit(const std::vector<IdPair, Allocator>& source,
         destination[offsets[(layout.keyOf(pair) >> shift) & digitMask]++] = pair;
 }
 
-} // namespace radix_sort_detail
+} // namespace radix_sort
 
 // Sorts the pairs in lexicographic order, as std::sort does, with a least significant digit radix sort over the bits
 // the ids actually use
 template <typename Allocator>
 void sortIdPairs(std::vector<std::pair<uint32_t, uint32_t>, Allocator>& pairs)
 {
-    using namespace radix_sort_detail;
+    using namespace radix_sort;
 
     if (pairs.size() < minimumRadixSortSize)
     {
@@ -96,4 +96,4 @@ void sortIdPairs(std::vector<std::pair<uint32_t, uint32_t>, Allocator>& pairs)
     }
 }
 
-} // namespace c2d
+} // namespace c2d::detail

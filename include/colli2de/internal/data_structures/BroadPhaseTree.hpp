@@ -13,7 +13,7 @@
 #include <tsl/robin_map.h>
 #include <vector>
 
-namespace c2d
+namespace c2d::detail
 {
 
 template <typename IdType>
@@ -77,10 +77,7 @@ struct GridCellHash
     }
 };
 
-namespace
-{
-
-inline GridCell getCellFor(c2d::Vec2 position, int32_t cellSize)
+inline GridCell getCellFor(Vec2 position, int32_t cellSize)
 {
     const int32_t posX = int32_t(position.x);
     const int32_t posY = int32_t(position.y);
@@ -90,7 +87,7 @@ inline GridCell getCellFor(c2d::Vec2 position, int32_t cellSize)
 }
 
 template <typename Callback>
-void forEachCell(c2d::AABB boundingBox, int32_t cellSize, Callback&& callback)
+void forEachCell(AABB boundingBox, int32_t cellSize, Callback&& callback)
 {
     const GridCell startCell = getCellFor(boundingBox.min, cellSize);
     const GridCell endCell = getCellFor(boundingBox.max, cellSize);
@@ -99,8 +96,6 @@ void forEachCell(c2d::AABB boundingBox, int32_t cellSize, Callback&& callback)
         for (int32_t x = startCell.x; x <= endCell.x; x += cellSize)
             callback(GridCell{x, y});
 }
-
-} // namespace
 
 // How a grid finds the closest box hit by a ray
 enum class FirstHitPrecision
@@ -1098,4 +1093,4 @@ bool BroadPhaseTree<IdType>::Proxy::operator==(const Proxy& other) const
     return true;
 }
 
-} // namespace c2d
+} // namespace c2d::detail

@@ -14,7 +14,7 @@
 #define C2D_UNPREDICTABLE(condition) (condition)
 #endif
 
-namespace c2d
+namespace c2d::detail
 {
 
 std::optional<std::pair<float, float>> raycast(const Circle& circle, Transform transform, Ray ray)
@@ -324,4 +324,4 @@ std::optional<std::pair<float, float>> raycast(const Capsule& capsule, Transform
     return std::make_pair(entryTime, exitTime);
 }
 
-} // namespace c2d
+} // namespace c2d::detail

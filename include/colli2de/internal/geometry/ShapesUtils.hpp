@@ -6,7 +6,7 @@
 
 #include <algorithm>
 
-namespace c2d
+namespace c2d::detail
 {
 
 // --- Circle ---
@@ -179,8 +179,6 @@ inline Vec2 closestPoint(const Polygon& polygon, Transform transform, Vec2 point
 }
 
 // --- Minimum distance between shapes ---
-namespace
-{
 template <typename Shape, typename Visitor>
 inline void forEachVertex(const Shape& shape, const Visitor& visitor)
 {
@@ -207,7 +205,6 @@ inline void forEachVertex(const Segment& segment, const Visitor& visitor)
     visitor(segment.start);
     visitor(segment.end);
 }
-} // anonymous namespace
 
 template <typename ShapeA, typename ShapeB>
 inline float distance(const ShapeA& shapeA, Transform transformA, const ShapeB& shapeB, Transform transformB)
@@ -238,4 +235,4 @@ inline float distance(const ShapeA& shapeA, Transform transformA, const ShapeB& 
 }
 
 
-} // namespace c2d
+} // namespace c2d::detail

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <colli2de/Constants.hpp>
 #include <colli2de/Ray.hpp>
 #include <colli2de/internal/geometry/AABB.hpp>
 #include <colli2de/internal/utils/Debug.hpp>
@@ -16,17 +17,13 @@
 #include <utility>
 #include <vector>
 
-namespace
+namespace c2d::detail
 {
+
 constexpr float displacementFactor = 2.2f; // Factor to adjust the displacement for fattening AABBs
 // Height difference between two siblings above which the tree is rebalanced by height instead of by area
 constexpr int32_t maxHeightImbalance = 1;
-} // namespace
 
-namespace c2d
-{
-
-using BitMaskType = uint64_t;
 using NodeIndex = int32_t;
 static constexpr NodeIndex INVALID_NODE_INDEX = -99;
 
@@ -1383,7 +1380,7 @@ void DynamicBVH<IdType>::serialize(Archive& archive)
 template <typename IdType>
 bool DynamicBVH<IdType>::operator==(const DynamicBVH& other) const
 {
-    if (!float_equals(mFatAABBMargin, other.mFatAABBMargin))
+    if (!areNearlyEqual(mFatAABBMargin, other.mFatAABBMargin))
         return false;
     if (mNodeCount != other.mNodeCount)
         return false;
@@ -1470,4 +1467,4 @@ bool BVHNode<IdType>::operator==(const BVHNode& other) const
     return true;
 }
 
-} // namespace c2d
+} // namespace c2d::detail

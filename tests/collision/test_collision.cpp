@@ -9,6 +9,7 @@
 #include <cmath>
 
 using namespace c2d;
+using namespace c2d::detail;
 using namespace Catch;
 
 template <typename ShapeA, typename ShapeB>

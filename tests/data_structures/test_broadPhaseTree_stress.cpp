@@ -5,6 +5,7 @@
 #include <cstdint>
 
 using namespace c2d;
+using namespace c2d::detail;
 using namespace Catch;
 
 TEST_CASE("BroadPhaseTree | handle many proxies", "[BroadPhaseTree][Stress]")

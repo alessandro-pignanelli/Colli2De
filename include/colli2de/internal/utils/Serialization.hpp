@@ -13,7 +13,7 @@
 #include <istream>
 #include <ostream>
 
-namespace c2d
+namespace c2d::detail
 {
 
 class Writer
@@ -82,4 +82,4 @@ concept IsCerealArchive =
     std::derived_from<T, cereal::detail::OutputArchiveBase> || std::derived_from<T, cereal::detail::InputArchiveBase>;
 #endif
 
-}; // namespace c2d
+}; // namespace c2d::detail

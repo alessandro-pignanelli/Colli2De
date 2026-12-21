@@ -12,6 +12,7 @@
 #include <random>
 
 using namespace c2d;
+using namespace c2d::detail;
 
 template <typename Iterator>
 void randomShuffle(Iterator begin, Iterator end)

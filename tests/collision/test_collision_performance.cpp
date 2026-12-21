@@ -11,6 +11,7 @@
 #include <cstdint>
 
 using namespace c2d;
+using namespace c2d::detail;
 using namespace Catch;
 using namespace std::chrono;
 

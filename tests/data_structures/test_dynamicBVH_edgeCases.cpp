@@ -10,6 +10,7 @@
 #include <vector>
 
 using namespace c2d;
+using namespace c2d::detail;
 using namespace Catch;
 
 TEST_CASE("DynamicBVH | query handles degenerate and thin AABBs", "[DynamicBVH][Advanced][Degenerate]")

@@ -5,6 +5,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 using namespace c2d;
+using namespace c2d::detail;
 using namespace Catch;
 
 TEST_CASE("Point containment for circle", "[ShapeQueries][Contains]")

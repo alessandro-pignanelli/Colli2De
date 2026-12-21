@@ -5,10 +5,11 @@
 #include <colli2de/Shapes.hpp>
 #include <colli2de/Transform.hpp>
 #include <colli2de/internal/collision/SweepBounds.hpp>
+#include <colli2de/internal/geometry/RaycastShapes.hpp>
 
 #include <bit>
 
-namespace c2d
+namespace c2d::detail
 {
 
 // --- Core collision manifold solvers ---
@@ -336,4 +337,4 @@ bool sweepAreColliding(const ShapeA& movingShape, Transform startTransform, Tran
     return boolSweepHelper(startTransform, endTransform, isCollidingFunc);
 }
 
-} // namespace c2d
+} // namespace c2d::detail

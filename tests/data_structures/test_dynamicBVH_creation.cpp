@@ -12,6 +12,7 @@
 #include <set>
 
 using namespace c2d;
+using namespace c2d::detail;
 using namespace Catch;
 
 TEST_CASE("DynamicBVH | Node allocation", "[DynamicBVH]")

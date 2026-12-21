@@ -8,6 +8,7 @@
 #include <set>
 
 using namespace c2d;
+using namespace c2d::detail;
 using namespace Catch;
 using RaycastInfo = DynamicBVH<uint32_t>::RaycastInfo;
 

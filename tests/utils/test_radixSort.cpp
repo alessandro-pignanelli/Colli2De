@@ -9,6 +9,7 @@
 #include <vector>
 
 using namespace c2d;
+using namespace c2d::detail;
 
 namespace
 {

@@ -4,7 +4,7 @@
 #include <array>
 #include <cmath>
 
-namespace c2d
+namespace c2d::detail
 {
 
 namespace
@@ -993,4 +993,4 @@ bool areColliding(const Segment& segment, Transform transformA, const Polygon& p
     return areColliding(polygon, transformB, segCap, transformA);
 }
 
-} // namespace c2d
+} // namespace c2d::detail

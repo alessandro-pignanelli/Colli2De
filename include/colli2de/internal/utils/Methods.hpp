@@ -2,16 +2,6 @@
 
 #include <cmath>
 
-inline constexpr bool float_equals(float val1, float val2, float epsilon = 1e-6f)
-{
-    return std::abs(val1 - val2) < epsilon;
-}
-
-inline constexpr bool float_equals(double val1, double val2, double epsilon = 1e-6)
-{
-    return std::abs(val1 - val2) < epsilon;
-}
-
 #ifdef __APPLE__
 
 #define C2D_PARALLEL_FOR(idxStart, idxEnd, func)                                                                       \
@@ -38,8 +28,13 @@ inline constexpr bool float_equals(double val1, double val2, double epsilon = 1e
 #define C2D_ALWAYS_INLINE [[gnu::always_inline]] inline
 #endif
 
-namespace c2d
+namespace c2d::detail
 {
+
+inline constexpr bool areNearlyEqual(float value1, float value2, float epsilon = 1e-6f)
+{
+    return std::abs(value1 - value2) < epsilon;
+}
 
 inline void prefetchForRead([[maybe_unused]] const void* address)
 {
@@ -48,9 +43,4 @@ inline void prefetchForRead([[maybe_unused]] const void* address)
 #endif
 }
 
-struct _Empty
-{
-};
-} // namespace c2d
-
-#define CONDITIONAL(condition, type) [[no_unique_address]] std::conditional_t<(condition), type, c2d::_Empty>
+} // namespace c2d::detail

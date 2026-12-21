@@ -59,8 +59,9 @@ class Registry
     Registry() = default;
 
     Registry(uint32_t cellSize) requires(Method == PartitioningMethod::Grid)
-        : mTrees{
-              BroadPhaseTree<ShapeId>(cellSize), BroadPhaseTree<ShapeId>(cellSize), BroadPhaseTree<ShapeId>(cellSize)}
+        : mTrees{detail::BroadPhaseTree<ShapeId>(cellSize),
+                 detail::BroadPhaseTree<ShapeId>(cellSize),
+                 detail::BroadPhaseTree<ShapeId>(cellSize)}
     {
     }
 
@@ -101,10 +102,10 @@ class Registry
     static Registry deserialize(std::istream& in);
 
 #ifdef C2D_USE_CEREAL
-    template <IsCerealArchive Archive>
+    template <detail::IsCerealArchive Archive>
     void save(Archive& archive) const;
 
-    template <IsCerealArchive Archive>
+    template <detail::IsCerealArchive Archive>
     void load(Archive& archive);
 #endif
 
@@ -128,7 +129,7 @@ class Registry
     struct ShapeInstance
     {
         ShapeVariant mShape;
-        AABB mBoundingBox;
+        detail::AABB mBoundingBox;
         std::pair<uint8_t, uint8_t> mMoveFncIndices;
         uint8_t mTranslateFncIndex;
         bool mIsActive = true;
@@ -144,7 +145,7 @@ class Registry
         static ShapeInstance deserialize(std::istream& in);
 
 #ifdef C2D_USE_CEREAL
-        template <IsCerealArchive Archive>
+        template <detail::IsCerealArchive Archive>
         void serialize(Archive& archive);
 #endif
 
@@ -166,7 +167,7 @@ class Registry
         static EntityInfo deserialize(std::istream& in);
 
 #ifdef C2D_USE_CEREAL
-        template <IsCerealArchive Archive>
+        template <detail::IsCerealArchive Archive>
         void serialize(Archive& archive);
 #endif
 
@@ -181,11 +182,12 @@ class Registry
     tsl::robin_map<EntityId, EntityInfo> mEntities;
     std::vector<EntityId> mShapeEntity;
     std::vector<ShapeInstance> mShapes;
-    std::vector<BroadPhaseTreeHandle> mShapeTreeHandles;
+    std::vector<detail::BroadPhaseTreeHandle> mShapeTreeHandles;
     std::vector<ShapeId> mFreeShapeIds;
 
-    using TreeType =
-        std::conditional_t<Method == PartitioningMethod::Grid, BroadPhaseTree<ShapeId>, DynamicBVH<ShapeId>>;
+    using TreeType = std::conditional_t<Method == PartitioningMethod::Grid,
+                                        detail::BroadPhaseTree<ShapeId>,
+                                        detail::DynamicBVH<ShapeId>>;
     TreeType mTrees[3]; // 0: Static, 1: Dynamic, 2: Bullet
 
     tsl::robin_map<EntityId, Transform> mBulletPreviousTransforms;
@@ -212,8 +214,8 @@ class Registry
         {
             const auto* bytes = reinterpret_cast<const char*>(&shape);
             for (size_t offset = 0; offset < sizeof(ShapeInstance); offset += cacheLineSize)
-                prefetchForRead(bytes + offset);
-            prefetchForRead(bytes + sizeof(ShapeInstance) - 1);
+                detail::prefetchForRead(bytes + offset);
+            detail::prefetchForRead(bytes + sizeof(ShapeInstance) - 1);
         };
         prefetchShape(mShapes[pair.first]);
         prefetchShape(mShapes[pair.second]);
@@ -272,10 +274,10 @@ class Registry
     static void moveDynamicShape(ShapeInstance& shapeInstance,
                                  Transform newTransform,
                                  TreeType& tree,
-                                 BroadPhaseTreeHandle treeHandle)
+                                 detail::BroadPhaseTreeHandle treeHandle)
     {
         const auto& concreteShape = std::get<Shape>(shapeInstance.mShape);
-        shapeInstance.mBoundingBox = computeAABB(concreteShape, newTransform);
+        shapeInstance.mBoundingBox = detail::computeAABB(concreteShape, newTransform);
         tree.moveProxy(treeHandle, shapeInstance.mBoundingBox);
     }
 
@@ -283,18 +285,18 @@ class Registry
     static void moveBulletShape(ShapeInstance& shapeInstance,
                                 Transform newTransform,
                                 TreeType& tree,
-                                BroadPhaseTreeHandle treeHandle)
+                                detail::BroadPhaseTreeHandle treeHandle)
     {
         const auto& concreteShape = std::get<Shape>(shapeInstance.mShape);
         const auto oldAABB = shapeInstance.mBoundingBox;
-        shapeInstance.mBoundingBox = computeAABB(concreteShape, newTransform);
-        tree.moveProxy(treeHandle, AABB::combine(oldAABB, shapeInstance.mBoundingBox));
+        shapeInstance.mBoundingBox = detail::computeAABB(concreteShape, newTransform);
+        tree.moveProxy(treeHandle, detail::AABB::combine(oldAABB, shapeInstance.mBoundingBox));
     }
 
     static void translateDynamicShape(ShapeInstance& shapeInstance,
                                       Translation translation,
                                       TreeType& tree,
-                                      BroadPhaseTreeHandle treeHandle)
+                                      detail::BroadPhaseTreeHandle treeHandle)
     {
         shapeInstance.mBoundingBox.translate(translation);
         tree.moveProxy(treeHandle, shapeInstance.mBoundingBox);
@@ -303,15 +305,15 @@ class Registry
     static void translateBulletShape(ShapeInstance& shapeInstance,
                                      Translation translation,
                                      TreeType& tree,
-                                     BroadPhaseTreeHandle treeHandle)
+                                     detail::BroadPhaseTreeHandle treeHandle)
     {
         const auto oldAABB = shapeInstance.mBoundingBox;
         shapeInstance.mBoundingBox.translate(translation);
-        tree.moveProxy(treeHandle, AABB::combine(oldAABB, shapeInstance.mBoundingBox));
+        tree.moveProxy(treeHandle, detail::AABB::combine(oldAABB, shapeInstance.mBoundingBox));
     }
 
-    using MoveFunction = void (*)(ShapeInstance&, Transform, TreeType&, BroadPhaseTreeHandle);
-    using TranslateFunction = void (*)(ShapeInstance&, Translation, TreeType&, BroadPhaseTreeHandle);
+    using MoveFunction = void (*)(ShapeInstance&, Transform, TreeType&, detail::BroadPhaseTreeHandle);
+    using TranslateFunction = void (*)(ShapeInstance&, Translation, TreeType&, detail::BroadPhaseTreeHandle);
 
     static constexpr MoveFunction mMoveFnc[bodyTypesCount][shapeTypesCount] = {
         {
@@ -375,7 +377,7 @@ ShapeId Registry<EntityId, Method>::addShape(EntityId entityId,
     }
 
     auto& tree = treeFor(entity.mType);
-    const auto shapeAABB = computeAABB(shape, entity.mTransform);
+    const auto shapeAABB = detail::computeAABB(shape, entity.mTransform);
     const auto treeHandle = tree.addProxy(shapeId, shapeAABB, categoryBits, maskBits);
 
     const Transform previousTransform =
@@ -603,7 +605,7 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
 
         // A pair overlapping several grid cells is found once per cell: sorting makes the duplicates adjacent
         if constexpr (Method == PartitioningMethod::Grid)
-            sortIdPairs(collisions[0]);
+            detail::sortIdPairs(collisions[0]);
     };
     const auto dynamicVsDynamic = [&]()
     {
@@ -614,7 +616,7 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
 
         // A pair overlapping several grid cells is found once per cell: sorting makes the duplicates adjacent
         if constexpr (Method == PartitioningMethod::Grid)
-            sortIdPairs(collisions[1]);
+            detail::sortIdPairs(collisions[1]);
     };
     const auto bulletVsStatic = [&]()
     {
@@ -625,7 +627,7 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
 
         // A pair overlapping several grid cells is found once per cell: sorting makes the duplicates adjacent
         if constexpr (Method == PartitioningMethod::Grid)
-            sortIdPairs(collisions[2]);
+            detail::sortIdPairs(collisions[2]);
     };
     const auto bulletVsDynamic = [&]()
     {
@@ -636,7 +638,7 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
 
         // A pair overlapping several grid cells is found once per cell: sorting makes the duplicates adjacent
         if constexpr (Method == PartitioningMethod::Grid)
-            sortIdPairs(collisions[3]);
+            detail::sortIdPairs(collisions[3]);
     };
     const auto bulletVsBullet = [&]()
     {
@@ -647,7 +649,7 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
 
         // A pair overlapping several grid cells is found once per cell: sorting makes the duplicates adjacent
         if constexpr (Method == PartitioningMethod::Grid)
-            sortIdPairs(collisions[4]);
+            detail::sortIdPairs(collisions[4]);
     };
 
     const std::array<std::function<void()>, candidatePairSearches.size()> searches{
@@ -670,7 +672,7 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
     C2D_DEBUG_ASSERT(mEntities.find(id) != mEntities.end());
     const EntityInfo& entity = mEntities.at(id);
 
-    std::vector<std::pair<AABB, BitMaskType>> queries;
+    std::vector<std::pair<detail::AABB, BitMaskType>> queries;
     std::vector<ShapeId> shapesQueried;
 
     queries.reserve(entity.mShapeIds.size());
@@ -685,10 +687,10 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
                 continue;
 
             const auto& previousTransform = mBulletPreviousTransforms.at(id);
-            const auto oldAABB =
-                std::visit([&](const auto& shape) { return computeAABB(shape, previousTransform); }, shape.mShape);
+            const auto oldAABB = std::visit(
+                [&](const auto& shape) { return detail::computeAABB(shape, previousTransform); }, shape.mShape);
 
-            queries.emplace_back(AABB::combine(oldAABB, shape.mBoundingBox), shape.mMaskBits);
+            queries.emplace_back(detail::AABB::combine(oldAABB, shape.mBoundingBox), shape.mMaskBits);
             shapesQueried.push_back(shapeId);
         }
     }
@@ -757,7 +759,7 @@ void Registry<EntityId, Method>::narrowPhaseCollision(ShapeId shapeAId,
         manifold = std::visit(
             [&](const auto& queryShapeConcrete, const auto& otherShapeConcrete)
             {
-                const auto sweepCollision = c2d::sweep(queryShapeConcrete,
+                const auto sweepCollision = detail::sweep(queryShapeConcrete,
                                                        shapeA.mEntityPreviousTransform,
                                                        shapeA.mEntityTransform,
                                                        otherShapeConcrete,
@@ -777,7 +779,7 @@ void Registry<EntityId, Method>::narrowPhaseCollision(ShapeId shapeAId,
         manifold = std::visit(
             [&](const auto& bulletShapeConcrete, const auto& otherShapeConcrete)
             {
-                const auto sweepCollision = c2d::sweep(bulletShapeConcrete,
+                const auto sweepCollision = detail::sweep(bulletShapeConcrete,
                                                        bulletShape.mEntityPreviousTransform,
                                                        bulletShape.mEntityTransform,
                                                        otherShapeConcrete,
@@ -796,7 +798,7 @@ void Registry<EntityId, Method>::narrowPhaseCollision(ShapeId shapeAId,
         manifold = std::visit(
             [&](const auto& queryShapeConcrete, const auto& otherShapeConcrete)
             {
-                const Manifold collision = c2d::collide(
+                const Manifold collision = detail::collide(
                     queryShapeConcrete, shapeA.mEntityTransform, otherShapeConcrete, shapeB.mEntityTransform);
                 return collision.isColliding() ? std::make_optional(collision) : std::nullopt;
             },
@@ -906,7 +908,7 @@ auto Registry<EntityId, Method>::findGridCandidatePairsInParallel(size_t threadC
         pairs.reserve(totalPairCount(searchParts[searchIndex]));
         for (const PairList& partPairs : searchParts[searchIndex])
             pairs.insert(pairs.end(), partPairs.begin(), partPairs.end());
-        sortIdPairs(pairs);
+        detail::sortIdPairs(pairs);
     };
     runTasksInParallel(candidatePairSearches.size(), threadCount, joinAndSort);
     return searchPairs;
@@ -1014,7 +1016,7 @@ bool Registry<EntityId, Method>::areColliding(EntityId entityAId, EntityId entit
                 const bool areColliding = std::visit(
                     [&](const auto& shapeAConcrete, const auto& shapeBConcrete)
                     {
-                        return c2d::sweepAreColliding(shapeAConcrete,
+                        return detail::sweepAreColliding(shapeAConcrete,
                                                       entityAPreviousTransform,
                                                       entityACurrentTransform,
                                                       shapeBConcrete,
@@ -1055,7 +1057,7 @@ bool Registry<EntityId, Method>::areColliding(EntityId entityAId, EntityId entit
                 const bool areColliding = std::visit(
                     [&](const auto& shapeBulletConcrete, const auto& shapeOtherConcrete)
                     {
-                        return c2d::sweepAreColliding(shapeBulletConcrete,
+                        return detail::sweepAreColliding(shapeBulletConcrete,
                                                       bulletPreviousTransform,
                                                       bulletCurrentTransform,
                                                       shapeOtherConcrete,
@@ -1086,7 +1088,7 @@ bool Registry<EntityId, Method>::areColliding(EntityId entityAId, EntityId entit
 
             const bool colliding =
                 std::visit([&](const auto& shapeA, const auto& shapeB)
-                           { return c2d::areColliding(shapeA, entityA.mTransform, shapeB, entityB.mTransform); },
+                           { return detail::areColliding(shapeA, entityA.mTransform, shapeB, entityB.mTransform); },
                            shapeA.mShape,
                            shapeB.mShape);
 
@@ -1109,12 +1111,13 @@ std::optional<std::pair<float, float>> Registry<EntityId, Method>::narrowPhaseRa
 
     if (shape.mEntityType != BodyType::Bullet)
         return std::visit([&](const auto& shapeConcrete)
-                          { return raycast(shapeConcrete, shape.mEntityTransform, ray); },
+                          { return detail::raycast(shapeConcrete, shape.mEntityTransform, ray); },
                           shape.mShape);
 
-    return std::visit([&](const auto& shapeConcrete)
-                      { return sweep(shapeConcrete, shape.mEntityPreviousTransform, shape.mEntityTransform, ray); },
-                      shape.mShape);
+    return std::visit(
+        [&](const auto& shapeConcrete)
+        { return detail::sweep(shapeConcrete, shape.mEntityPreviousTransform, shape.mEntityTransform, ray); },
+        shape.mShape);
 }
 
 template <typename EntityId, PartitioningMethod Method>
@@ -1239,7 +1242,7 @@ void Registry<EntityId, Method>::clear()
 template <typename EntityId, PartitioningMethod Method>
 void Registry<EntityId, Method>::serialize(std::ostream& out) const
 {
-    Writer writer(out);
+    detail::Writer writer(out);
 
     // Write entities
     const size_t entitiesSize = mEntities.size();
@@ -1299,7 +1302,7 @@ void Registry<EntityId, Method>::serialize(std::ostream& out) const
 template <typename EntityId, PartitioningMethod Method>
 Registry<EntityId, Method> Registry<EntityId, Method>::deserialize(std::istream& in)
 {
-    Reader reader(in);
+    detail::Reader reader(in);
     Registry<EntityId, Method> registry;
 
     // Read entities
@@ -1397,7 +1400,7 @@ void Registry<EntityId, Method>::restoreShapeEntityStates()
 
 #ifdef C2D_USE_CEREAL
 template <typename EntityId, PartitioningMethod Method>
-template <IsCerealArchive Archive>
+template <detail::IsCerealArchive Archive>
 void Registry<EntityId, Method>::save(Archive& archive) const
 {
     // Write entities
@@ -1439,7 +1442,7 @@ void Registry<EntityId, Method>::save(Archive& archive) const
 }
 
 template <typename EntityId, PartitioningMethod Method>
-template <IsCerealArchive Archive>
+template <detail::IsCerealArchive Archive>
 void Registry<EntityId, Method>::load(Archive& archive)
 {
     // Read entities
@@ -1497,7 +1500,7 @@ void Registry<EntityId, Method>::load(Archive& archive)
 template <typename EntityId, PartitioningMethod Method>
 void Registry<EntityId, Method>::EntityInfo::serialize(std::ostream& out) const
 {
-    Writer writer(out);
+    detail::Writer writer(out);
 
     // Write body type
     writer(static_cast<uint8_t>(mType));
@@ -1519,7 +1522,7 @@ void Registry<EntityId, Method>::EntityInfo::serialize(std::ostream& out) const
 template <typename EntityId, PartitioningMethod Method>
 Registry<EntityId, Method>::EntityInfo Registry<EntityId, Method>::EntityInfo::deserialize(std::istream& in)
 {
-    Reader reader(in);
+    detail::Reader reader(in);
     EntityInfo entityInfo;
 
     // Read body type
@@ -1545,7 +1548,7 @@ Registry<EntityId, Method>::EntityInfo Registry<EntityId, Method>::EntityInfo::d
 
 #ifdef C2D_USE_CEREAL
 template <typename EntityId, PartitioningMethod Method>
-template <IsCerealArchive Archive>
+template <detail::IsCerealArchive Archive>
 void Registry<EntityId, Method>::EntityInfo::serialize(Archive& archive)
 {
     archive(mType, mTransform, mShapeIds);
@@ -1555,7 +1558,7 @@ void Registry<EntityId, Method>::EntityInfo::serialize(Archive& archive)
 template <typename EntityId, PartitioningMethod Method>
 void Registry<EntityId, Method>::ShapeInstance::serialize(std::ostream& out) const
 {
-    Writer writer(out);
+    detail::Writer writer(out);
 
     // Write shape variant
     uint8_t shapeType = static_cast<uint8_t>(mShape.index());
@@ -1626,7 +1629,7 @@ template <typename EntityId, PartitioningMethod Method>
 typename Registry<EntityId, Method>::ShapeInstance Registry<EntityId, Method>::ShapeInstance::deserialize(
     std::istream& in)
 {
-    Reader reader(in);
+    detail::Reader reader(in);
     ShapeInstance shapeInstance;
 
     // Read shape variant
@@ -1703,7 +1706,7 @@ typename Registry<EntityId, Method>::ShapeInstance Registry<EntityId, Method>::S
 
 #ifdef C2D_USE_CEREAL
 template <typename EntityId, PartitioningMethod Method>
-template <IsCerealArchive Archive>
+template <detail::IsCerealArchive Archive>
 void Registry<EntityId, Method>::ShapeInstance::serialize(Archive& archive)
 {
     archive(mShape);

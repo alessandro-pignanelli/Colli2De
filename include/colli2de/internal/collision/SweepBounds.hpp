@@ -12,7 +12,7 @@
 // Conservative bounds used to skip sweeps whose shapes cannot meet during the motion.
 // Every bound grows with a tolerance far above the rounding errors of the exact tests, and any non finite input makes
 // the bound infinite, so a sweep is only skipped when its exact tests could not report a hit.
-namespace c2d
+namespace c2d::detail
 {
 
 struct BoundingDisc
@@ -173,4 +173,4 @@ inline bool canRayTouchSweptDisc(const SweptDisc& disc, InfiniteRay ray)
     return canRayTouchSweptDisc(disc, ray, std::numeric_limits<float>::infinity());
 }
 
-} // namespace c2d
+} // namespace c2d::detail

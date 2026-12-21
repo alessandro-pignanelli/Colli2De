@@ -52,7 +52,7 @@ struct Circle
 
     bool operator==(const Circle& other) const
     {
-        return center == other.center && float_equals(radius, other.radius);
+        return center == other.center && detail::areNearlyEqual(radius, other.radius);
     }
 
     bool operator!=(const Circle& other) const
@@ -81,7 +81,7 @@ struct Capsule
 
     bool operator==(const Capsule& other) const
     {
-        return center1 == other.center1 && center2 == other.center2 && float_equals(radius, other.radius);
+        return center1 == other.center1 && center2 == other.center2 && detail::areNearlyEqual(radius, other.radius);
     }
 
     bool operator!=(const Capsule& other) const

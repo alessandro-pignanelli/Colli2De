@@ -106,7 +106,7 @@ struct Rotation
 
     constexpr bool operator==(const Rotation& other) const
     {
-        return float_equals(angleRadians, other.angleRadians);
+        return detail::areNearlyEqual(angleRadians, other.angleRadians);
     }
 
     constexpr bool operator!=(const Rotation& other) const

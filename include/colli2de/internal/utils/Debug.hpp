@@ -1,16 +1,11 @@
 #pragma once
 
-#include <print>
-
-#ifdef DBG
-#define DEBUG_ONLY(code) code
-#else
-#define DEBUG_ONLY(code)
-#endif
+#include <stdexcept>
+#include <string>
 
 #if defined(DBG) || defined(ENABLE_ASSERT)
 
-#define _C2D_DEBUG_ASSERT_2_ARGS(condition, message)                                                                   \
+#define C2D_DETAIL_DEBUG_ASSERT_2_ARGS(condition, message)                                                             \
     do                                                                                                                 \
     {                                                                                                                  \
         if (!(condition))                                                                                              \
@@ -19,7 +14,7 @@
         }                                                                                                              \
     } while (0)
 
-#define _C2D_DEBUG_ASSERT_1_ARG(condition)                                                                             \
+#define C2D_DETAIL_DEBUG_ASSERT_1_ARG(condition)                                                                       \
     do                                                                                                                 \
     {                                                                                                                  \
         if (!(condition))                                                                                              \
@@ -28,9 +23,10 @@
         }                                                                                                              \
     } while (0)
 
-#define _C2D_DEBUG_ASSERT_GET_MACRO(_1, _2, NAME, ...) NAME
+#define C2D_DETAIL_DEBUG_ASSERT_GET_MACRO(_1, _2, NAME, ...) NAME
 #define C2D_DEBUG_ASSERT(...)                                                                                          \
-    _C2D_DEBUG_ASSERT_GET_MACRO(__VA_ARGS__, _C2D_DEBUG_ASSERT_2_ARGS, _C2D_DEBUG_ASSERT_1_ARG)(__VA_ARGS__)
+    C2D_DETAIL_DEBUG_ASSERT_GET_MACRO(__VA_ARGS__, C2D_DETAIL_DEBUG_ASSERT_2_ARGS, C2D_DETAIL_DEBUG_ASSERT_1_ARG)(     \
+        __VA_ARGS__)
 
 #else
 #define C2D_DEBUG_ASSERT(...)
