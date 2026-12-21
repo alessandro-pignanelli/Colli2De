@@ -428,6 +428,17 @@ if (inFile)
 
 `void clear()`: removes all entities and shapes from the registry.  
 
+`void setMaxThreadCount(threadCount)`:
+- `threadCount`: most threads `getCollidingPairs` runs on, the calling thread included. Must be at least 1, otherwise `std::invalid_argument` is thrown.
+
+With more than 9,000 shapes, `getCollidingPairs` splits the pair search and the narrow phase among threads, using every hardware thread by default. The pairs and their order do not depend on the thread count. Set it to 1 to keep every query on the calling thread, for example when your program schedules its own work.
+
+```cpp
+registry.setMaxThreadCount(1); // Never start threads
+```
+
+`size_t getMaxThreadCount()`: returns the current maximum thread count.  
+
 
 ### Shapes
 
@@ -722,6 +733,8 @@ const auto hits = registry.rayCast(ray, ENEMY_CATEGORY);
 ## Behind the Scenes
 
 Colli2De uses a broad-phase collision detection algorithm to quickly eliminate pairs of entities that are not colliding, followed by a narrow-phase collision detection algorithm to compute the actual collisions.  
+
+The classes and functions described in this section live in the `c2d::detail` namespace, under `include/colli2de/internal`: they are installed because the `Registry` templates need them, but they are not part of the public API and may change in any release.  
 
 ### Collision Detection Flow (Partitioned Registry)
 
