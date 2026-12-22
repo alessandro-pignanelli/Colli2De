@@ -179,16 +179,6 @@ struct AABB
         return *this;
     }
 
-    constexpr Vec2 operator+(AABB other) const
-    {
-        return Vec2{min.x + other.min.x, min.y + other.min.y};
-    }
-
-    constexpr Vec2 operator-(AABB other) const
-    {
-        return Vec2{min.x - other.min.x, min.y - other.min.y};
-    }
-
     constexpr bool operator==(const AABB& other) const
     {
         return min == other.min && max == other.max;

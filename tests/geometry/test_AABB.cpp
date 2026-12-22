@@ -2,6 +2,8 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <array>
+#include <utility>
 
 using namespace c2d;
 using namespace c2d::detail;
@@ -250,4 +252,97 @@ TEST_CASE("AABB::intersects (infinite ray): Parallel and outside slab", "[AABB][
     auto result = box.intersects(ray);
 
     REQUIRE_FALSE(result);
+}
+
+TEST_CASE("AABB built from a center spans the half size on each side", "[AABB]")
+{
+    const AABB box = AABB::fromCenter({1.0f, 2.0f}, {0.5f, 1.5f});
+    CHECK(box == AABB{{0.5f, 0.5f}, {1.5f, 3.5f}});
+    CHECK(box.size() == Vec2{1.0f, 3.0f});
+    CHECK(box != AABB{{0.5f, 0.5f}, {1.5f, 3.0f}});
+}
+
+TEST_CASE("AABB contains the points on and inside its boundary", "[AABB][Contains]")
+{
+    const AABB box{{0.0f, 0.0f}, {2.0f, 1.0f}};
+    CHECK(box.contains(Vec2{1.0f, 0.5f}));
+    CHECK(box.contains(Vec2{0.0f, 0.0f}));
+    CHECK(box.contains(Vec2{2.0f, 1.0f}));
+    CHECK_FALSE(box.contains(Vec2{2.1f, 0.5f}));
+    CHECK_FALSE(box.contains(Vec2{1.0f, -0.1f}));
+}
+
+TEST_CASE("AABB fattening in place matches the fattened copies", "[AABB][Fattened]")
+{
+    const AABB box{{0.0f, 0.0f}, {1.0f, 1.0f}};
+    const Vec2 displacement{-2.0f, 3.0f};
+
+    AABB fattenedByMargin = box;
+    fattenedByMargin.fatten(0.5f);
+    CHECK(fattenedByMargin == AABB{{-0.5f, -0.5f}, {1.5f, 1.5f}});
+    CHECK(fattenedByMargin == box.fattened(0.5f));
+
+    CHECK(box.fattened(displacement) == AABB{{-2.0f, 0.0f}, {1.0f, 4.0f}});
+
+    AABB fattenedByBoth = box;
+    fattenedByBoth.fatten(0.5f, displacement);
+    CHECK(fattenedByBoth == AABB{{-2.5f, -0.5f}, {1.5f, 4.5f}});
+    CHECK(fattenedByBoth == box.fattened(0.5f, displacement));
+}
+
+TEST_CASE("AABB expands to include points outside it", "[AABB]")
+{
+    const AABB box{{0.0f, 0.0f}, {1.0f, 1.0f}};
+    CHECK(box.expandedToInclude({0.5f, 0.5f}) == box);
+    CHECK(box.expandedToInclude({-1.0f, 2.0f}) == AABB{{-1.0f, 0.0f}, {1.0f, 2.0f}});
+
+    AABB expanded = box;
+    expanded.expandToInclude({3.0f, -2.0f});
+    CHECK(expanded == AABB{{0.0f, -2.0f}, {3.0f, 1.0f}});
+}
+
+TEST_CASE("AABB moves by a vector", "[AABB]")
+{
+    const AABB box{{0.0f, 0.0f}, {1.0f, 2.0f}};
+    const Vec2 offset{1.0f, -1.0f};
+    const AABB moved{{1.0f, -1.0f}, {2.0f, 1.0f}};
+    CHECK(box + offset == moved);
+    CHECK(box.translated(offset) == moved);
+    CHECK(moved - offset == box);
+
+    AABB movedInPlace = box;
+    movedInPlace += offset;
+    CHECK(movedInPlace == moved);
+    movedInPlace -= offset;
+    CHECK(movedInPlace == box);
+    movedInPlace.translate(offset);
+    CHECK(movedInPlace == moved);
+}
+
+TEST_CASE("AABB prints its corners", "[AABB]")
+{
+    CHECK(AABB{{0.0f, 1.0f}, {2.0f, 3.0f}}.toString() == "AABB(Vec2(0, 1), Vec2(2, 3))");
+}
+
+TEST_CASE("Precomputed rays hit boxes like the rays they are built from", "[AABB][Ray]")
+{
+    const std::array<AABB, 3> boxes{
+        AABB{{1.0f, -1.0f}, {2.0f, 1.0f}}, AABB{{-3.0f, -1.0f}, {-2.0f, 1.0f}}, AABB{{1.0f, 2.0f}, {2.0f, 3.0f}}};
+    const InfiniteRay infiniteRay{{0.0f, 0.0f}, {1.0f, 0.0f}};
+    const Ray ray{{0.0f, 0.0f}, {1.5f, 0.0f}};
+    for (const AABB& box : boxes)
+    {
+        INFO(box.toString());
+        for (const auto& [precomputed, expected] : {std::pair{PrecomputedRay(infiniteRay), box.intersects(infiniteRay)},
+                                                    std::pair{PrecomputedRay(ray), box.intersects(ray)}})
+        {
+            float entryTime = 0.0f;
+            float exitTime = 0.0f;
+            REQUIRE(precomputed.intersects(box, entryTime, exitTime) == expected.has_value());
+            if (!expected)
+                continue;
+            CHECK(entryTime == expected->first);
+            CHECK(exitTime == expected->second);
+        }
+    }
 }
