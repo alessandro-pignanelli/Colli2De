@@ -1270,9 +1270,6 @@ void DynamicBVH<IdType>::findPairsBetween(const DynamicBVH<IdType>& other,
     const auto& nodeA = mNodes[nodeAIdx];
     const auto& nodeB = other.mNodes[nodeBIdx];
 
-    // Check bitmask compatibility
-    if (!nodeA.matchesMask(nodeB.mCategoryBits) || !nodeB.matchesMask(nodeA.mCategoryBits))
-        return;
     if (!nodeA.mBoundingBox.intersects(nodeB.mBoundingBox))
         return;
 

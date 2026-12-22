@@ -243,6 +243,13 @@ class Registry
                               std::vector<EntityCollision>& outCollisionsInfo) const;
     // The copies of the entity state in the shapes are not serialized
     void restoreShapeEntityStates();
+
+    // Either shape accepts the category of the other
+    static bool canCollide(const ShapeInstance& shapeA, const ShapeInstance& shapeB)
+    {
+        return (shapeA.mMaskBits & shapeB.mCategoryBits) != 0 || (shapeB.mMaskBits & shapeA.mCategoryBits) != 0;
+    }
+
     template <typename Allocator>
     void narrowPhaseCollisions(ShapeId shapeQueried,
                                std::vector<ShapeId, Allocator>& collisions,
@@ -689,7 +696,8 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
     C2D_DEBUG_ASSERT(mEntities.find(id) != mEntities.end());
     const EntityInfo& entity = mEntities.at(id);
 
-    std::vector<std::pair<detail::AABB, BitMaskType>> queries;
+    // Every category is queried: the narrow phase filters each pair by the masks of both shapes
+    std::vector<detail::AABB> queries;
     std::vector<ShapeId> shapesQueried;
 
     queries.reserve(entity.mShapeIds.size());
@@ -707,7 +715,7 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
             const auto oldAABB = std::visit(
                 [&](const auto& shape) { return detail::computeAABB(shape, previousTransform); }, shape.mShape);
 
-            queries.emplace_back(detail::AABB::combine(oldAABB, shape.mBoundingBox), shape.mMaskBits);
+            queries.emplace_back(detail::AABB::combine(oldAABB, shape.mBoundingBox));
             shapesQueried.push_back(shapeId);
         }
     }
@@ -719,7 +727,7 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
             if (!shape.mIsActive)
                 continue;
 
-            queries.emplace_back(shape.mBoundingBox, shape.mMaskBits);
+            queries.emplace_back(shape.mBoundingBox);
             shapesQueried.push_back(shapeId);
         }
     }
@@ -732,7 +740,7 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
         for (size_t i = 0; i < queries.size(); ++i)
         {
             hits.clear();
-            tree.query(queries[i].first, hits, queries[i].second);
+            tree.query(queries[i], hits);
             if (hits.empty())
                 continue;
 
@@ -765,7 +773,7 @@ void Registry<EntityId, Method>::narrowPhaseCollision(ShapeId shapeAId,
     if (entityAId == entityBId)
         return;
 
-    if (!shapeA.mIsActive || !shapeB.mIsActive)
+    if (!shapeA.mIsActive || !shapeB.mIsActive || !canCollide(shapeA, shapeB))
         return;
 
     std::optional<Manifold> manifold;
@@ -1027,7 +1035,7 @@ bool Registry<EntityId, Method>::areColliding(EntityId entityAId, EntityId entit
             for (const auto shapeBId : entityB.mShapeIds)
             {
                 const auto& shapeB = mShapes[shapeBId];
-                if (!shapeB.mIsActive)
+                if (!shapeB.mIsActive || !canCollide(shapeA, shapeB))
                     continue;
 
                 const bool areColliding = std::visit(
@@ -1068,7 +1076,7 @@ bool Registry<EntityId, Method>::areColliding(EntityId entityAId, EntityId entit
             for (const auto shapeOtherId : otherEntity.mShapeIds)
             {
                 const auto& shapeOther = mShapes[shapeOtherId];
-                if (!shapeOther.mIsActive)
+                if (!shapeOther.mIsActive || !canCollide(shapeBullet, shapeOther))
                     continue;
 
                 const bool areColliding = std::visit(
@@ -1100,7 +1108,7 @@ bool Registry<EntityId, Method>::areColliding(EntityId entityAId, EntityId entit
         for (const auto shapeBId : entityB.mShapeIds)
         {
             const auto& shapeB = mShapes[shapeBId];
-            if (!shapeB.mIsActive)
+            if (!shapeB.mIsActive || !canCollide(shapeA, shapeB))
                 continue;
 
             const bool colliding =
