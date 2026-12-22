@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 
 namespace c2d
 {
@@ -10,6 +11,14 @@ namespace c2d
 namespace
 {
 constexpr float kEpsilon = 1e-6f;
+
+static void setManifoldPoint(Manifold& manifold, size_t index, Vec2 point, std::pair<Transform, Transform> transforms)
+{
+    manifold.points[index].point = point;
+    manifold.points[index].anchorA = transforms.first.toLocal(point);
+    manifold.points[index].anchorB = transforms.second.toLocal(point);
+}
+
 // How close to the edge normal the contact direction must be for a rounded shape to rest on the edge
 constexpr float kEdgeAlignmentTolerance = 1e-3f;
 constexpr float kDepthTolerance = 1e-4f;
@@ -133,84 +142,116 @@ static std::pair<float, float> closestSegmentParams(const std::pair<float, float
     return isAfterEndB ? std::pair{closestAToEndB, 1.0f} : std::pair{paramA, insideB};
 }
 
+struct CorePush
+{
+    Vec2 normal{1.0f, 0.0f};
+    float depth = 0.0f;
+};
+
+// Shortest push of core B out of core A along an axis, as a separating axis test on two segments
+static void pushAlongAxis(Vec2 axis, std::pair<Vec2, Vec2> coreA, std::pair<Vec2, Vec2> coreB, CorePush& shortest)
+{
+    const float startA = axis.dot(coreA.first);
+    const float endA = axis.dot(coreA.second);
+    const float startB = axis.dot(coreB.first);
+    const float endB = axis.dot(coreB.second);
+    const float forwardDepth = std::max(startA, endA) - std::min(startB, endB);
+    const float backwardDepth = std::max(startB, endB) - std::min(startA, endA);
+    const bool isForwardShorter = forwardDepth <= backwardDepth;
+    const float depth = isForwardShorter ? forwardDepth : backwardDepth;
+    if (depth >= shortest.depth)
+        return;
+    shortest.depth = depth;
+    shortest.normal = isForwardShorter ? axis : -axis;
+}
+
+// When the cores cross, the closest points coincide and give no direction: the shortest push out of the crossing
+// is along the perpendicular of one of the cores
+static CorePush crossingCoresPush(std::pair<Vec2, Vec2> coreA, std::pair<Vec2, Vec2> coreB)
+{
+    CorePush shortest{.normal = {1.0f, 0.0f}, .depth = std::numeric_limits<float>::max()};
+    for (const auto& core : {coreA, coreB})
+    {
+        const Vec2 direction = core.second - core.first;
+        if (direction.lengthSqr() > kEpsilon * kEpsilon)
+            pushAlongAxis(Vec2{-direction.y, direction.x}.normalize(), coreA, coreB, shortest);
+    }
+    if (shortest.depth == std::numeric_limits<float>::max())
+        shortest.depth = 0.0f;
+    return shortest;
+}
+
 // --- Capsule vs Capsule ---
+struct CapsuleCore
+{
+    Vec2 start;
+    Vec2 end;
+};
+
+static CapsuleCore toWorldCore(const Capsule& capsule, Transform transform)
+{
+    return {transform.apply(capsule.center1), transform.apply(capsule.center2)};
+}
+
+static std::pair<Vec2, Vec2> closestCorePoints(CapsuleCore coreA, CapsuleCore coreB)
+{
+    const Vec2 segmentVectorA = coreA.end - coreA.start;
+    const Vec2 segmentVectorB = coreB.end - coreB.start;
+    const Vec2 startDelta = coreA.start - coreB.start;
+    const float lengthSquaredA = segmentVectorA.dot(segmentVectorA);
+    const float lengthSquaredB = segmentVectorB.dot(segmentVectorB);
+    const float deltaDotA = segmentVectorA.dot(startDelta);
+    const float deltaDotB = segmentVectorB.dot(startDelta);
+
+    std::pair<float, float> params{0.0f, 0.0f};
+    if (lengthSquaredA <= kEpsilon && lengthSquaredB > kEpsilon)
+        params.second = std::clamp(deltaDotB / lengthSquaredB, 0.0f, 1.0f);
+    else if (lengthSquaredA > kEpsilon && lengthSquaredB <= kEpsilon)
+        params.first = std::clamp(-deltaDotA / lengthSquaredA, 0.0f, 1.0f);
+    else if (lengthSquaredA > kEpsilon && lengthSquaredB > kEpsilon)
+        params = closestSegmentParams(
+            {lengthSquaredA, lengthSquaredB}, {deltaDotA, deltaDotB}, segmentVectorA.dot(segmentVectorB));
+
+    return {coreA.start + segmentVectorA * params.first, coreB.start + segmentVectorB * params.second};
+}
+
+// Exact sign test, because the closest points of crossing cores can be a rounding error apart
+static bool doCoresCross(CapsuleCore coreA, CapsuleCore coreB)
+{
+    const Vec2 directionA = coreA.end - coreA.start;
+    const Vec2 directionB = coreB.end - coreB.start;
+    const float sideOfStartB = directionA.cross(coreB.start - coreA.start);
+    const float sideOfEndB = directionA.cross(coreB.end - coreA.start);
+    const float sideOfStartA = directionB.cross(coreA.start - coreB.start);
+    const float sideOfEndA = directionB.cross(coreA.end - coreB.start);
+    return sideOfStartB * sideOfEndB < 0.0f && sideOfStartA * sideOfEndA < 0.0f;
+}
+
 Manifold collide(const Capsule& capsuleA, Transform transformA, const Capsule& capsuleB, Transform transformB)
 {
     Manifold manifold{};
-
-    const Vec2 center1A = transformA.apply(capsuleA.center1);
-    const Vec2 center2A = transformA.apply(capsuleA.center2);
-    const Vec2 center1B = transformB.apply(capsuleB.center1);
-    const Vec2 center2B = transformB.apply(capsuleB.center2);
-
-    const Vec2 segmentVectorA = center2A - center1A;
-    const Vec2 segmentVectorB = center2B - center1B;
-    const Vec2 startDelta = center1A - center1B;
-
-    const float lengthSquaredA = segmentVectorA.dot(segmentVectorA);
-    const float lengthSquaredB = segmentVectorB.dot(segmentVectorB);
-    const float deltaDotB = segmentVectorB.dot(startDelta);
-
-    float paramA = 0.0f;
-    float paramB = 0.0f;
-
-    if (lengthSquaredA <= kEpsilon && lengthSquaredB <= kEpsilon)
-    {
-        // Both degenerate to points
-        paramA = paramB = 0.0f;
-    }
-    else if (lengthSquaredA <= kEpsilon)
-    {
-        paramA = 0.0f;
-        paramB = std::clamp(deltaDotB / lengthSquaredB, 0.0f, 1.0f);
-    }
-    else
-    {
-        const float deltaDotA = segmentVectorA.dot(startDelta);
-        if (lengthSquaredB <= kEpsilon)
-        {
-            paramB = 0.0f;
-            paramA = std::clamp(-deltaDotA / lengthSquaredA, 0.0f, 1.0f);
-        }
-        else
-        {
-            const auto params = closestSegmentParams({lengthSquaredA, lengthSquaredB},
-                                                     {deltaDotA, deltaDotB},
-                                                     segmentVectorA.dot(segmentVectorB));
-            paramA = params.first;
-            paramB = params.second;
-        }
-    }
-
-    const Vec2 pointA = center1A + segmentVectorA * paramA;
-    const Vec2 pointB = center1B + segmentVectorB * paramB;
+    const CapsuleCore coreA = toWorldCore(capsuleA, transformA);
+    const CapsuleCore coreB = toWorldCore(capsuleB, transformB);
+    const bool isCrossing = doCoresCross(coreA, coreB);
+    const auto [pointA, pointB] = closestCorePoints(coreA, coreB);
 
     const Vec2 delta = pointB - pointA;
     const float distSq = delta.lengthSqr();
     const float radius = capsuleA.radius + capsuleB.radius;
-
-    if (distSq > (radius + kEpsilon) * (radius + kEpsilon))
+    if (!isCrossing && distSq > (radius + kEpsilon) * (radius + kEpsilon))
         return manifold;
 
-    float distance = 0.0f;
-    Vec2 normal{1.0f, 0.0f};
-    if (distSq > kEpsilon * kEpsilon)
-    {
-        distance = std::sqrt(distSq);
-        normal = delta * (1.0f / distance);
-    }
+    const bool hasDirection = !isCrossing && distSq > kEpsilon * kEpsilon;
+    const float distance = hasDirection ? std::sqrt(distSq) : 0.0f;
+    const CorePush push = hasDirection ? CorePush{delta * (1.0f / distance), -distance}
+                                       : crossingCoresPush({coreA.start, coreA.end}, {coreB.start, coreB.end});
 
-    const Vec2 contactA = pointA + normal * capsuleA.radius;
-    const Vec2 contactB = pointB - normal * capsuleB.radius;
-    const Vec2 worldContact = (contactA + contactB) * 0.5f;
-
-    manifold.normal = normal;
-    manifold.points[0].point = worldContact;
-    manifold.points[0].anchorA = transformA.toLocal(worldContact);
-    manifold.points[0].anchorB = transformB.toLocal(worldContact);
-    manifold.points[0].separation = distance - radius;
+    const Vec2 contactA = pointA + push.normal * capsuleA.radius;
+    const Vec2 contactB = pointB - push.normal * capsuleB.radius;
+    manifold.normal = push.normal;
+    setManifoldPoint(manifold, 0, (contactA + contactB) * 0.5f, {transformA, transformB});
+    manifold.points[0].separation = -push.depth - radius;
     manifold.pointCount = 1;
-
     return manifold;
 }
 
@@ -334,6 +375,7 @@ struct ClipPolygon
     {
         std::array<Vec2, capacity> vertices;
     };
+
     size_t count = 0;
 
     ClipPolygon() {}
@@ -495,13 +537,6 @@ static bool areAxesOverlapping(const WorldPolygon& reference,
     return areAxesOverlapping<MAX_POLYGON_VERTICES>(reference, polygonA, polygonB);
 }
 
-static void setManifoldPoint(Manifold& manifold, size_t index, Vec2 point, std::pair<Transform, Transform> transforms)
-{
-    manifold.points[index].point = point;
-    manifold.points[index].anchorA = transforms.first.toLocal(point);
-    manifold.points[index].anchorB = transforms.second.toLocal(point);
-}
-
 static Manifold collide(const WorldPolygon& polygonA,
                         const WorldPolygon& polygonB,
                         std::pair<Transform, Transform> transforms)
@@ -619,7 +654,7 @@ Manifold collide(const Polygon& polygon, Transform transformA, const Circle& cir
     const float distance = std::sqrt(closest.distanceSqr);
     Vec2 normal = (center - closest.point) * (1.0f / distance);
     if (isInside)
-        normal = -closest.normal(worldPolygon);
+        normal = worldPolygon.normals[closest.edge];
     else if (!(distance > kEpsilon))
         normal = closest.normal(worldPolygon);
 
@@ -847,57 +882,11 @@ bool areColliding(const Circle& circle, Transform transformA, const Capsule& cap
 
 bool areColliding(const Capsule& capsuleA, Transform transformA, const Capsule& capsuleB, Transform transformB)
 {
-    const Vec2 center1A = transformA.apply(capsuleA.center1);
-    const Vec2 center2A = transformA.apply(capsuleA.center2);
-    const Vec2 center1B = transformB.apply(capsuleB.center1);
-    const Vec2 center2B = transformB.apply(capsuleB.center2);
-
-    const Vec2 segmentVectorA = center2A - center1A;
-    const Vec2 segmentVectorB = center2B - center1B;
-    const Vec2 startDelta = center1A - center1B;
-
-    const float lengthSquaredA = segmentVectorA.dot(segmentVectorA);
-    const float lengthSquaredB = segmentVectorB.dot(segmentVectorB);
-    const float deltaDotB = segmentVectorB.dot(startDelta);
-
-    float paramA = 0.0f;
-    float paramB = 0.0f;
-
-    if (lengthSquaredA <= kEpsilon && lengthSquaredB <= kEpsilon)
-    {
-        paramA = paramB = 0.0f;
-    }
-    else if (lengthSquaredA <= kEpsilon)
-    {
-        paramA = 0.0f;
-        paramB = std::clamp(deltaDotB / lengthSquaredB, 0.0f, 1.0f);
-    }
-    else
-    {
-        const float deltaDotA = segmentVectorA.dot(startDelta);
-        if (lengthSquaredB <= kEpsilon)
-        {
-            paramB = 0.0f;
-            paramA = std::clamp(-deltaDotA / lengthSquaredA, 0.0f, 1.0f);
-        }
-        else
-        {
-            const auto params = closestSegmentParams({lengthSquaredA, lengthSquaredB},
-                                                     {deltaDotA, deltaDotB},
-                                                     segmentVectorA.dot(segmentVectorB));
-            paramA = params.first;
-            paramB = params.second;
-        }
-    }
-
-    const Vec2 pointA = center1A + segmentVectorA * paramA;
-    const Vec2 pointB = center1B + segmentVectorB * paramB;
-
-    const Vec2 delta = pointB - pointA;
-    const float distSq = delta.lengthSqr();
+    const CapsuleCore coreA = toWorldCore(capsuleA, transformA);
+    const CapsuleCore coreB = toWorldCore(capsuleB, transformB);
+    const auto [pointA, pointB] = closestCorePoints(coreA, coreB);
     const float radius = capsuleA.radius + capsuleB.radius;
-
-    return distSq <= (radius + kEpsilon) * (radius + kEpsilon);
+    return doCoresCross(coreA, coreB) || (pointB - pointA).lengthSqr() <= (radius + kEpsilon) * (radius + kEpsilon);
 }
 
 bool areColliding(const Segment& segmentA, Transform transformA, const Segment& segmentB, Transform transformB)

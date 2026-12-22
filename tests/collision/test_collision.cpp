@@ -220,24 +220,30 @@ TEST_CASE("Capsule vs Capsule collision", "[collision][capsule]")
 
     SECTION("Cross overlap")
     {
-        Capsule capB{Vec2{0.0f, -1.0f}, Vec2{0.0f, 1.0f}, 0.5f};
+        Capsule capB{Vec2{0.5f, -0.3f}, Vec2{0.5f, 1.0f}, 0.5f};
         Manifold m = collideSymmetric(capA, t, capB, t);
         REQUIRE(m.pointCount == 1);
-        CHECK(m.points[0].separation < 0.0f);
+        CHECK(m.normal.x == Approx(0.0f).margin(0.001f));
+        CHECK(m.normal.y == Approx(1.0f).margin(0.001f));
+        CHECK(m.points[0].point.x == Approx(0.5f).margin(0.001f));
+        CHECK(m.points[0].point.y == Approx(0.0f).margin(0.001f));
+        CHECK(m.points[0].separation == Approx(-1.3f).margin(0.001f));
     }
 
     SECTION("Rotated")
     {
         const Transform transformA{Vec2{0.0f, 0.0f}, 0.25f};
         const Transform transformB{Vec2{0.0f, 0.0f}, -0.25f};
-        const Manifold manifold = collideSymmetric(capA, transformA, capA, transformB);
+        const Capsule shortCapsule{Vec2{-0.5f, 0.0f}, Vec2{0.5f, 0.0f}, 0.5f};
+        const Manifold manifold = collideSymmetric(capA, transformA, shortCapsule, transformB);
 
         REQUIRE(manifold.pointCount == 1);
-        CHECK(manifold.normal.x == Approx(1.0f).margin(0.001f));
-        CHECK(std::abs(manifold.normal.y) == Approx(0.0f).margin(0.001f));
+        CHECK(std::abs(manifold.normal.x) == Approx(std::sin(0.25f)).margin(0.001f));
+        CHECK(std::abs(manifold.normal.y) == Approx(std::cos(0.25f)).margin(0.001f));
+        CHECK(manifold.normal.x * manifold.normal.y < 0.0f);
         CHECK(manifold.points[0].point.x == Approx(0.0f).margin(0.001f));
         CHECK(manifold.points[0].point.y == Approx(0.0f).margin(0.001f));
-        CHECK(manifold.points[0].separation == Approx(-1.0f).margin(0.001f));
+        CHECK(manifold.points[0].separation == Approx(-1.0f - 0.5f * std::sin(0.5f)).margin(0.001f));
         CHECK(manifold.points[0].anchorA == transformA.toLocal(manifold.points[0].point));
         CHECK(manifold.points[0].anchorB == transformB.toLocal(manifold.points[0].point));
     }
@@ -268,12 +274,32 @@ TEST_CASE("Segment vs Segment collision", "[collision][segment]")
 
     SECTION("Crossing")
     {
-        Segment segB{Vec2{0.0f, -1.0f}, Vec2{0.0f, 1.0f}};
+        Segment segB{Vec2{0.5f, -0.3f}, Vec2{0.5f, 1.0f}};
         Manifold m = collideSymmetric(segA, t, segB, t);
         REQUIRE(m.pointCount == 1);
+        CHECK(m.normal.x == Approx(0.0f).margin(0.001f));
+        CHECK(m.normal.y == Approx(1.0f).margin(0.001f));
+        CHECK(m.points[0].point == Vec2{0.5f, 0.0f});
         CHECK(m.points[0].anchorA == t.toLocal(m.points[0].point));
         CHECK(m.points[0].anchorB == t.toLocal(m.points[0].point));
-        CHECK(m.points[0].separation == Approx(0.0f).margin(0.001f));
+        CHECK(m.points[0].separation == Approx(-0.3f).margin(0.001f));
+    }
+
+    SECTION("Crossing near an endpoint")
+    {
+        const Segment crossing{Vec2{-1.3190033f, 1.3589406f}, Vec2{0.7062366f, -0.3209374f}};
+        const Transform transformA{Vec2{0.38848007f, 0.21734554f}, -3.0705683f};
+        const Transform transformB{Vec2{-0.014473915f, -1.159636f}, 0.846972f};
+        const Segment crossed{Vec2{-0.9827453f, 1.1966946f}, Vec2{1.3008664f, 0.887125f}};
+        const Manifold forward = collide(crossed, transformA, crossing, transformB);
+        const Manifold backward = collide(crossing, transformB, crossed, transformA);
+        REQUIRE(forward.pointCount == 1);
+        REQUIRE(backward.pointCount == 1);
+        CHECK(forward.normal.dot(backward.normal) == Approx(-1.0f).margin(0.001f));
+        CHECK(forward.points[0].separation == Approx(-0.015f).margin(0.001f));
+        CHECK(backward.points[0].separation == Approx(-0.015f).margin(0.001f));
+        CHECK(areColliding(crossed, transformA, crossing, transformB));
+        CHECK(areColliding(crossing, transformB, crossed, transformA));
     }
 
     SECTION("Overlapping")
@@ -290,15 +316,16 @@ TEST_CASE("Segment vs Segment collision", "[collision][segment]")
     {
         const Transform transformA{Vec2{0.0f, 0.0f}, 0.25f};
         const Transform transformB{Vec2{0.0f, 0.0f}, -0.25f};
-        const Segment rotatedSegment{Vec2{-1.0f, 0.0f}, Vec2{1.0f, 0.0f}};
-        const Manifold manifold = collideSymmetric(segA, transformA, rotatedSegment, transformB);
+        const Segment shortSegment{Vec2{-0.5f, 0.0f}, Vec2{0.5f, 0.0f}};
+        const Manifold manifold = collideSymmetric(segA, transformA, shortSegment, transformB);
 
         REQUIRE(manifold.pointCount == 1);
-        CHECK(manifold.normal.x == Approx(1.0f).margin(0.001f));
-        CHECK(std::abs(manifold.normal.y) == Approx(0.0f).margin(0.001f));
+        CHECK(std::abs(manifold.normal.x) == Approx(std::sin(0.25f)).margin(0.001f));
+        CHECK(std::abs(manifold.normal.y) == Approx(std::cos(0.25f)).margin(0.001f));
+        CHECK(manifold.normal.x * manifold.normal.y < 0.0f);
         CHECK(manifold.points[0].point.x == Approx(0.0f).margin(0.001f));
         CHECK(manifold.points[0].point.y == Approx(0.0f).margin(0.001f));
-        CHECK(manifold.points[0].separation == Approx(0.0f).margin(0.001f));
+        CHECK(manifold.points[0].separation == Approx(-0.5f * std::sin(0.5f)).margin(0.001f));
         CHECK(manifold.points[0].anchorA == transformA.toLocal(manifold.points[0].point));
         CHECK(manifold.points[0].anchorB == transformB.toLocal(manifold.points[0].point));
     }
@@ -344,10 +371,14 @@ TEST_CASE("Circle vs Polygon collision", "[collision][circle][polygon]")
 
     SECTION("Inside polygon")
     {
-        Circle circle{Vec2{0.0f, 0.0f}, 0.5f};
+        Circle circle{Vec2{0.0f, 0.8f}, 0.5f};
         Manifold m = collideSymmetric(poly, t, circle, t);
         REQUIRE(m.pointCount == 1);
-        CHECK(m.points[0].separation < 0.0f);
+        CHECK(m.normal.x == Approx(0.0f).margin(0.001f));
+        CHECK(m.normal.y == Approx(1.0f).margin(0.001f));
+        CHECK(m.points[0].point.x == Approx(0.0f).margin(0.001f));
+        CHECK(m.points[0].point.y == Approx(0.65f).margin(0.001f));
+        CHECK(m.points[0].separation == Approx(-0.7f).margin(0.001f));
     }
 
     SECTION("Rotated")
@@ -358,10 +389,10 @@ TEST_CASE("Circle vs Polygon collision", "[collision][circle][polygon]")
         const Manifold manifold = collideSymmetric(rotatedPolygon, transform, rotatedCircle, transform);
 
         REQUIRE(manifold.pointCount == 1);
-        CHECK(manifold.normal.x == Approx(-0.696704f).margin(0.001f));
-        CHECK(manifold.normal.y == Approx(-0.717353f).margin(0.001f));
-        CHECK(manifold.points[0].point.x == Approx(1.067317f).margin(0.001f));
-        CHECK(manifold.points[0].point.y == Approx(0.674784f).margin(0.001f));
+        CHECK(manifold.normal.x == Approx(0.696707f).margin(0.001f));
+        CHECK(manifold.normal.y == Approx(0.717356f).margin(0.001f));
+        CHECK(manifold.points[0].point.x == Approx(0.718965f).margin(0.001f));
+        CHECK(manifold.points[0].point.y == Approx(0.316092f).margin(0.001f));
         CHECK(manifold.points[0].separation == Approx(-0.544664f).margin(0.001f));
         CHECK(manifold.points[0].anchorA == transform.toLocal(manifold.points[0].point));
         CHECK(manifold.points[0].anchorB == transform.toLocal(manifold.points[0].point));
@@ -595,10 +626,11 @@ TEST_CASE("Capsule vs Segment collision", "[collision][capsule][segment]")
         const Manifold manifold = collideSymmetric(cap, transform, rotatedSegment, transform);
 
         REQUIRE(manifold.pointCount == 1);
-        CHECK(manifold.normal.x == Approx(1.0f).margin(0.001f));
-        CHECK(std::abs(manifold.normal.y) == Approx(0.0f).margin(0.001f));
-        CHECK(manifold.points[0].point.x == Approx(-0.718912f).margin(0.001f));
-        CHECK(manifold.points[0].point.y == Approx(-0.247404f).margin(0.001f));
+        CHECK(std::abs(manifold.normal.x) == Approx(std::sin(0.25f)).margin(0.001f));
+        CHECK(std::abs(manifold.normal.y) == Approx(std::cos(0.25f)).margin(0.001f));
+        CHECK(manifold.normal.x * manifold.normal.y < 0.0f);
+        CHECK(manifold.points[0].point.x == Approx(-1.030763f).margin(0.001f));
+        CHECK(manifold.points[0].point.y == Approx(-0.005176f).margin(0.001f));
         CHECK(manifold.points[0].separation == Approx(-0.5f).margin(0.001f));
         CHECK(manifold.points[0].anchorA == transform.toLocal(manifold.points[0].point));
         CHECK(manifold.points[0].anchorB == transform.toLocal(manifold.points[0].point));
