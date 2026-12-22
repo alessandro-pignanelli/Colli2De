@@ -1,4 +1,4 @@
-#include "utils/DeterministicRNG.hpp"
+#include "utils/RandomShapes.hpp"
 
 #include <colli2de/Collision.hpp>
 
@@ -10,6 +10,7 @@
 #include <tuple>
 
 using namespace c2d;
+using namespace c2d::testing;
 
 namespace
 {
@@ -19,32 +20,6 @@ constexpr uint32_t directionsTried = 48;
 constexpr uint32_t bisectionSteps = 24;
 constexpr float distanceTolerance = 2e-3f;
 constexpr float sceneSize = 2.5f;
-
-Vec2 randomPoint(DeterministicRNG& rng, float extent)
-{
-    return Vec2{rng.nextFloat(-extent, extent), rng.nextFloat(-extent, extent)};
-}
-
-template <IsShape Shape>
-Shape randomShape(DeterministicRNG& rng)
-{
-    if constexpr (std::is_same_v<Shape, Circle>)
-        return Circle{randomPoint(rng, 0.5f), rng.nextFloat(0.1f, 1.2f)};
-    else if constexpr (std::is_same_v<Shape, Capsule>)
-        return Capsule{randomPoint(rng, 1.0f), randomPoint(rng, 1.0f), rng.nextFloat(0.05f, 0.6f)};
-    else if constexpr (std::is_same_v<Shape, Segment>)
-        return Segment{randomPoint(rng, 1.5f), randomPoint(rng, 1.5f)};
-    else
-    {
-        const auto vertexCount = static_cast<uint8_t>(3 + static_cast<uint32_t>(rng.next() * 6.0f));
-        return makeRegularPolygon(vertexCount, randomPoint(rng, 0.3f), rng.nextFloat(0.2f, 1.2f), rng.next() * 6.0f);
-    }
-}
-
-Transform randomTransform(DeterministicRNG& rng, float extent)
-{
-    return Transform{randomPoint(rng, extent), rng.nextFloat(-PI, PI)};
-}
 
 Transform translated(const Transform& transform, Vec2 offset)
 {
@@ -107,22 +82,6 @@ void forEachRandomPair(uint32_t seed, Check&& check)
         const Transform transformB = randomTransform(rng, sceneSize * 0.5f);
         check(ShapePairCase<ShapeA, ShapeB>{shapeA, transformA, shapeB, transformB});
     }
-}
-
-template <typename Check>
-void forEachShapePairType(Check&& check)
-{
-    const auto withShapeB = [&]<typename ShapeA>(uint32_t seed)
-    {
-        check.template operator()<ShapeA, Circle>(seed + 1);
-        check.template operator()<ShapeA, Capsule>(seed + 2);
-        check.template operator()<ShapeA, Segment>(seed + 3);
-        check.template operator()<ShapeA, Polygon>(seed + 4);
-    };
-    withShapeB.template operator()<Circle>(100);
-    withShapeB.template operator()<Capsule>(200);
-    withShapeB.template operator()<Segment>(300);
-    withShapeB.template operator()<Polygon>(400);
 }
 
 } // namespace
