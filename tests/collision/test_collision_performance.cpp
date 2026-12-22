@@ -2,7 +2,7 @@
 #include "utils/Random.hpp"
 
 #include <colli2de/Transform.hpp>
-#include <colli2de/internal/collision/Collision.hpp>
+#include <colli2de/Collision.hpp>
 
 #include <catch2/benchmark/catch_benchmark.hpp>
 #include <catch2/catch_approx.hpp>

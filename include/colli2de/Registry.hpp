@@ -1,13 +1,13 @@
 #pragma once
 
+#include <colli2de/Collision.hpp>
 #include <colli2de/Manifold.hpp>
 #include <colli2de/Ray.hpp>
+#include <colli2de/Raycast.hpp>
 #include <colli2de/Shapes.hpp>
 #include <colli2de/Transform.hpp>
-#include <colli2de/internal/collision/Collision.hpp>
 #include <colli2de/internal/data_structures/BroadPhaseTree.hpp>
 #include <colli2de/internal/geometry/AABB.hpp>
-#include <colli2de/internal/geometry/RaycastShapes.hpp>
 #include <colli2de/internal/geometry/ShapesUtils.hpp>
 #include <colli2de/internal/utils/Debug.hpp>
 #include <colli2de/internal/utils/Methods.hpp>
@@ -759,7 +759,7 @@ void Registry<EntityId, Method>::narrowPhaseCollision(ShapeId shapeAId,
         manifold = std::visit(
             [&](const auto& queryShapeConcrete, const auto& otherShapeConcrete)
             {
-                const auto sweepCollision = detail::sweep(queryShapeConcrete,
+                const auto sweepCollision = c2d::sweep(queryShapeConcrete,
                                                        shapeA.mEntityPreviousTransform,
                                                        shapeA.mEntityTransform,
                                                        otherShapeConcrete,
@@ -779,7 +779,7 @@ void Registry<EntityId, Method>::narrowPhaseCollision(ShapeId shapeAId,
         manifold = std::visit(
             [&](const auto& bulletShapeConcrete, const auto& otherShapeConcrete)
             {
-                const auto sweepCollision = detail::sweep(bulletShapeConcrete,
+                const auto sweepCollision = c2d::sweep(bulletShapeConcrete,
                                                        bulletShape.mEntityPreviousTransform,
                                                        bulletShape.mEntityTransform,
                                                        otherShapeConcrete,
@@ -798,7 +798,7 @@ void Registry<EntityId, Method>::narrowPhaseCollision(ShapeId shapeAId,
         manifold = std::visit(
             [&](const auto& queryShapeConcrete, const auto& otherShapeConcrete)
             {
-                const Manifold collision = detail::collide(
+                const Manifold collision = c2d::collide(
                     queryShapeConcrete, shapeA.mEntityTransform, otherShapeConcrete, shapeB.mEntityTransform);
                 return collision.isColliding() ? std::make_optional(collision) : std::nullopt;
             },
@@ -1016,7 +1016,7 @@ bool Registry<EntityId, Method>::areColliding(EntityId entityAId, EntityId entit
                 const bool areColliding = std::visit(
                     [&](const auto& shapeAConcrete, const auto& shapeBConcrete)
                     {
-                        return detail::sweepAreColliding(shapeAConcrete,
+                        return c2d::sweepAreColliding(shapeAConcrete,
                                                       entityAPreviousTransform,
                                                       entityACurrentTransform,
                                                       shapeBConcrete,
@@ -1057,7 +1057,7 @@ bool Registry<EntityId, Method>::areColliding(EntityId entityAId, EntityId entit
                 const bool areColliding = std::visit(
                     [&](const auto& shapeBulletConcrete, const auto& shapeOtherConcrete)
                     {
-                        return detail::sweepAreColliding(shapeBulletConcrete,
+                        return c2d::sweepAreColliding(shapeBulletConcrete,
                                                       bulletPreviousTransform,
                                                       bulletCurrentTransform,
                                                       shapeOtherConcrete,
@@ -1088,7 +1088,7 @@ bool Registry<EntityId, Method>::areColliding(EntityId entityAId, EntityId entit
 
             const bool colliding =
                 std::visit([&](const auto& shapeA, const auto& shapeB)
-                           { return detail::areColliding(shapeA, entityA.mTransform, shapeB, entityB.mTransform); },
+                           { return c2d::areColliding(shapeA, entityA.mTransform, shapeB, entityB.mTransform); },
                            shapeA.mShape,
                            shapeB.mShape);
 
@@ -1111,12 +1111,12 @@ std::optional<std::pair<float, float>> Registry<EntityId, Method>::narrowPhaseRa
 
     if (shape.mEntityType != BodyType::Bullet)
         return std::visit([&](const auto& shapeConcrete)
-                          { return detail::raycast(shapeConcrete, shape.mEntityTransform, ray); },
+                          { return c2d::raycast(shapeConcrete, shape.mEntityTransform, ray); },
                           shape.mShape);
 
     return std::visit(
         [&](const auto& shapeConcrete)
-        { return detail::sweep(shapeConcrete, shape.mEntityPreviousTransform, shape.mEntityTransform, ray); },
+        { return c2d::sweep(shapeConcrete, shape.mEntityPreviousTransform, shape.mEntityTransform, ray); },
         shape.mShape);
 }
 

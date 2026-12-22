@@ -1,15 +1,14 @@
 #include "utils/Print.hpp"
 
+#include <colli2de/Collision.hpp>
 #include <colli2de/Shapes.hpp>
 #include <colli2de/Transform.hpp>
-#include <colli2de/internal/collision/Collision.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <cmath>
 
 using namespace c2d;
-using namespace c2d::detail;
 using namespace Catch;
 
 template <typename ShapeA, typename ShapeB>

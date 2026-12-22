@@ -1,10 +1,10 @@
-#include <colli2de/internal/collision/Collision.hpp>
+#include <colli2de/Collision.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 
-namespace c2d::detail
+namespace c2d
 {
 
 namespace
@@ -993,4 +993,4 @@ bool areColliding(const Segment& segment, Transform transformA, const Polygon& p
     return areColliding(polygon, transformB, segCap, transformA);
 }
 
-} // namespace c2d::detail
+} // namespace c2d

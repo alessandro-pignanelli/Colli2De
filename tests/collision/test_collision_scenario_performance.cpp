@@ -2,7 +2,7 @@
 #include "utils/Scenarios.hpp"
 
 #include <colli2de/Transform.hpp>
-#include <colli2de/internal/collision/Collision.hpp>
+#include <colli2de/Collision.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 #include <cstdint>

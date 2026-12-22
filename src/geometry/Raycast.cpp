@@ -1,5 +1,5 @@
+#include <colli2de/Raycast.hpp>
 #include <colli2de/internal/geometry/AABB.hpp>
-#include <colli2de/internal/geometry/RaycastShapes.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -14,7 +14,7 @@
 #define C2D_UNPREDICTABLE(condition) (condition)
 #endif
 
-namespace c2d::detail
+namespace c2d
 {
 
 std::optional<std::pair<float, float>> raycast(const Circle& circle, Transform transform, Ray ray)
@@ -233,7 +233,7 @@ std::optional<std::pair<float, float>> raycast(const Capsule& capsule, Transform
     };
 
     Ray localRay{toLocal(ray.start), toLocal(ray.end)};
-    AABB core{Vec2{0.0f, -radius}, Vec2{length, radius}};
+    detail::AABB core{Vec2{0.0f, -radius}, Vec2{length, radius}};
 
     float entryTime = std::numeric_limits<float>::max();
     float exitTime = std::numeric_limits<float>::min();
@@ -292,7 +292,7 @@ std::optional<std::pair<float, float>> raycast(const Capsule& capsule, Transform
     };
 
     InfiniteRay localRay{toLocal(ray.start), Vec2{ray.direction.dot(axisUnit), ray.direction.dot(side)}};
-    AABB core{Vec2{0.0f, -radius}, Vec2{length, radius}};
+    detail::AABB core{Vec2{0.0f, -radius}, Vec2{length, radius}};
 
     float entryTime = std::numeric_limits<float>::max();
     float exitTime = std::numeric_limits<float>::min();
@@ -324,4 +324,4 @@ std::optional<std::pair<float, float>> raycast(const Capsule& capsule, Transform
     return std::make_pair(entryTime, exitTime);
 }
 
-} // namespace c2d::detail
+} // namespace c2d

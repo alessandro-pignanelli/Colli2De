@@ -1,11 +1,10 @@
-#include <colli2de/internal/collision/Collision.hpp>
-#include <colli2de/internal/geometry/RaycastShapes.hpp>
+#include <colli2de/Collision.hpp>
+#include <colli2de/Raycast.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 using namespace c2d;
-using namespace c2d::detail;
 using namespace Catch;
 
 TEST_CASE("Circle sweep against ray hits", "[Sweep][Raycast][Circle]")
