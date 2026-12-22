@@ -324,6 +324,21 @@ else
     std::println("Entities 1 and 2 are not colliding");
 ```
 
+`std::vector<ShapeOverlap> overlapShape(shape, transform, maskBits = ~0ull)`:
+- `shape`: the shape to test, which is not added to the registry.
+- `transform`: where the shape is.
+- `maskBits`: only shapes whose category bits match this mask are tested.
+- -> `std::vector<ShapeOverlap>`: the entity, shape and manifold of every shape the queried one overlaps. The manifold normal points from the queried shape to the overlapped one.
+
+This method answers "what would this shape touch if it were here?" without creating an entity, so the shape never shows up in `getCollidingPairs` or `getCollisions`. Use it for probes such as ground and ceiling checks, attack hitboxes, area triggers and checking that a spawn point is free. Bullets are tested along their last motion, as when finding colliding pairs. The query only reads the registry: it can run from several threads at once, as long as no thread changes the registry meanwhile.
+
+```cpp
+// Is there floor in the thin strip below the feet of entity 1, whose box is 1 wide and 2 tall?
+constexpr c2d::BitMaskType FloorCategory = 0b10;
+const c2d::Polygon feet = c2d::makeRectangle(c2d::Vec2{0.0f, -1.05f}, 0.5f, 0.05f);
+const bool isOnGround = !registry.overlapShape(feet, registry.getEntityTransform(1), FloorCategory).empty();
+```
+
 #### Ray casting
 
 `std::set<RaycastHit> rayCast(ray, maskBits = ~0ull)`:
@@ -538,6 +553,19 @@ struct ManifoldPoint
 };
 ```
 
+### ShapeOverlap
+
+The `ShapeOverlap` structure describes a shape found by `overlapShape`:
+
+```cpp
+struct ShapeOverlap
+{
+    EntityId entity;
+    ShapeId shape;
+    Manifold manifold; // From the queried shape to the overlapped one
+};
+```
+
 ### RaycastHit
 
 The `RaycastHit` structure contains information about a ray casting hit, including the entity and shape that was hit, the entry and exit points of the ray, and the distance from the ray's start to the entry and exit point. It is defined as follows:
@@ -557,6 +585,25 @@ struct RaycastHit
 The `Registry` class returns a `RaycastHit` object for each hit shape in the ray casting queries. The `IdType` is defined as `std::pair<EntityId, ShapeId>`, which allows you to identify the entity and shape that was hit by the ray. The `entry` and `exit` points are the points on the perimeter of the shape where the ray enters and exits the shape, respectively. The `entryTime` and `exitTime` values are the normalized times of entry and exit along the ray's path:
 - If the ray is finite (`Ray` class), `entryTime` and `exitTime` are in the range [0, 1], where 0 means the ray hit the shape at its start point, and 1 means it hit the shape at its end point.
 - If the ray is infinite (`InfiniteRay` class), `entryTime` and `exitTime` are in the range [0, +∞), where 0 means the ray hit the shape at its start point, and values greater than 0 indicate the distance from the ray's start point to the hit point along the ray's direction.
+
+### Narrow phase functions
+
+The functions the registry uses to test pairs of shapes are public too, for shapes you keep outside a registry: include `<colli2de/Collision.hpp>` and `<colli2de/Raycast.hpp>`. Every function takes each shape with its own world transform, and works on any pair of `Circle`, `Capsule`, `Segment` and `Polygon`.
+
+- `Manifold collide(shapeA, transformA, shapeB, transformB)`: the contact manifold, whose normal points from shape A to shape B. `manifold.isColliding()` is false when the shapes do not touch.
+- `bool areColliding(shapeA, transformA, shapeB, transformB)`: whether the shapes touch, faster than computing the manifold.
+- `std::optional<SweepManifold> sweep(movingShape, startTransform, endTransform, targetShape, targetTransform)`: moves the first shape from its start to its end transform and returns the first fraction of the motion at which it touches the target, with the manifold at that point. An overload moves both shapes, each with its own start and end transforms, and another sweeps a shape against a `Ray` or an `InfiniteRay`.
+- `bool sweepAreColliding(...)`: the same overloads as `sweep`, returning only whether the shapes touch during the motion.
+- `std::optional<std::pair<float, float>> raycast(shape, transform, ray)`: the entry and exit times of a `Ray` or an `InfiniteRay` through the shape, measured as for `RaycastHit`.
+
+```cpp
+const c2d::Circle ball{c2d::Vec2{0.0f, 0.0f}, 0.5f};
+const c2d::Polygon box = c2d::makeRectangle(c2d::Vec2{0.0f, 0.0f}, 1.0f, 1.0f);
+
+const c2d::Manifold manifold = c2d::collide(ball, c2d::Transform(c2d::Vec2{1.2f, 0.0f}), box, c2d::Transform{});
+if (manifold.isColliding())
+    std::println("Push the ball by {} along {}", -manifold.points[0].separation, -manifold.normal);
+```
 
 ### Basic types
 
@@ -734,7 +781,7 @@ const auto hits = registry.rayCast(ray, ENEMY_CATEGORY);
 
 Colli2De uses a broad-phase collision detection algorithm to quickly eliminate pairs of entities that are not colliding, followed by a narrow-phase collision detection algorithm to compute the actual collisions.  
 
-The classes and functions described in this section live in the `c2d::detail` namespace, under `include/colli2de/internal`: they are installed because the `Registry` templates need them, but they are not part of the public API and may change in any release.  
+The trees described in this section live in the `c2d::detail` namespace, under `include/colli2de/internal`: they are installed because the `Registry` templates need them, but they are not part of the public API and may change in any release. The narrow phase functions are public, see [Narrow phase functions](#narrow-phase-functions).  
 
 ### Collision Detection Flow (Partitioned Registry)
 
