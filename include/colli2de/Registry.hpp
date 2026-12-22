@@ -56,6 +56,13 @@ class Registry
         Manifold manifold;
     };
 
+    struct ShapeOverlap
+    {
+        EntityId entity;
+        ShapeId shape;
+        Manifold manifold; // From the queried shape to the overlapped one
+    };
+
     Registry() = default;
 
     Registry(uint32_t cellSize) requires(Method == PartitioningMethod::Grid)
@@ -82,6 +89,13 @@ class Registry
     std::vector<EntityCollision> getCollidingPairs();
     std::vector<EntityCollision> getCollisions(EntityId id) const;
     bool areColliding(EntityId a, EntityId b) const;
+
+    // Shapes overlapping the given one, which is not added to the registry, among those whose category bits match the
+    // mask. Bullets are tested along their last motion, as when finding colliding pairs
+    template <IsShape Shape>
+    std::vector<ShapeOverlap> overlapShape(const Shape& shape,
+                                           const Transform& transform,
+                                           BitMaskType maskBits = ~0ull) const;
 
     std::optional<RaycastHit<std::pair<EntityId, ShapeId>>> firstHitRayCast(Ray ray,
                                                                             BitMaskType maskBits = ~0ull) const;
@@ -118,6 +132,9 @@ class Registry
     }
 
   private:
+    template <IsShape Shape>
+    std::optional<Manifold> narrowPhaseOverlap(const Shape& shape, const Transform& transform, ShapeId shapeId) const;
+
     template <IsRay RayType>
     std::optional<std::pair<float, float>> narrowPhaseRaycast(ShapeId shapeId, RayType ray) const;
     template <IsRay RayType>
@@ -1098,6 +1115,67 @@ bool Registry<EntityId, Method>::areColliding(EntityId entityAId, EntityId entit
     }
 
     return false;
+}
+
+template <typename EntityId, PartitioningMethod Method>
+template <IsShape Shape>
+std::vector<typename Registry<EntityId, Method>::ShapeOverlap> Registry<EntityId, Method>::overlapShape(
+    const Shape& shape, const Transform& transform, BitMaskType maskBits) const
+{
+    const detail::AABB queryBoundingBox = detail::computeAABB(shape, transform);
+    std::vector<ShapeId> candidates;
+    for (const BodyType type : {BodyType::Static, BodyType::Dynamic, BodyType::Bullet})
+        treeFor(type).query(queryBoundingBox, candidates, maskBits);
+
+    // A shape spanning several grid cells is found once per cell
+    if constexpr (Method == PartitioningMethod::Grid)
+    {
+        std::sort(candidates.begin(), candidates.end());
+        candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+    }
+
+    std::vector<ShapeOverlap> overlaps;
+    for (const ShapeId candidate : candidates)
+        if (auto manifold = narrowPhaseOverlap(shape, transform, candidate))
+            overlaps.push_back(ShapeOverlap{mShapeEntity[candidate], candidate, std::move(*manifold)});
+    return overlaps;
+}
+
+template <typename EntityId, PartitioningMethod Method>
+template <IsShape Shape>
+std::optional<Manifold> Registry<EntityId, Method>::narrowPhaseOverlap(const Shape& shape,
+                                                                       const Transform& transform,
+                                                                       ShapeId shapeId) const
+{
+    const auto& otherShape = mShapes[shapeId];
+    if (!otherShape.mIsActive)
+        return std::nullopt;
+
+    if (otherShape.mEntityType != BodyType::Bullet)
+    {
+        const Manifold manifold =
+            std::visit([&](const auto& otherShapeConcrete)
+                       { return c2d::collide(shape, transform, otherShapeConcrete, otherShape.mEntityTransform); },
+                       otherShape.mShape);
+        return manifold.isColliding() ? std::make_optional(manifold) : std::nullopt;
+    }
+
+    auto sweepCollision = std::visit(
+        [&](const auto& bulletShapeConcrete)
+        {
+            return c2d::sweep(bulletShapeConcrete,
+                              otherShape.mEntityPreviousTransform,
+                              otherShape.mEntityTransform,
+                              shape,
+                              transform);
+        },
+        otherShape.mShape);
+    if (!sweepCollision)
+        return std::nullopt;
+
+    // The sweep is computed from the bullet: turn the manifold around to start from the queried shape
+    sweepCollision->manifold.reverse();
+    return sweepCollision->manifold;
 }
 
 template <typename EntityId, PartitioningMethod Method>
