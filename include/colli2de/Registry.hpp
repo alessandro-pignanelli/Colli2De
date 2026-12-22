@@ -305,6 +305,25 @@ class Registry
         tree.moveProxy(treeHandle, shapeInstance.mBoundingBox);
     }
 
+    // Box around every pose of a bullet shape along its motion: turning can sweep the shape out of the boxes of the
+    // start and end poses
+    template <IsShape Shape>
+    static detail::AABB bulletMotionBox(const Shape& shape, Transform start, Transform end, detail::AABB endBox)
+    {
+        const detail::AABB endsBox = detail::AABB::combine(detail::computeAABB(shape, start), endBox);
+        if (start.rotation.angleRadians == end.rotation.angleRadians)
+            return endsBox;
+
+        const detail::SweptDisc disc = detail::sweptBoundingDisc(shape, start, end);
+        if (!std::isfinite(disc.radius))
+            return endsBox;
+        const Vec2 halfSize{disc.radius, disc.radius};
+        const detail::AABB discBox =
+            detail::AABB::combine(detail::AABB::fromCenter(disc.start, halfSize),
+                                  detail::AABB::fromCenter(disc.start + disc.displacement, halfSize));
+        return detail::AABB::combine(endsBox, discBox);
+    }
+
     template <IsShape Shape>
     static void moveBulletShape(ShapeInstance& shapeInstance,
                                 Transform newTransform,
@@ -312,9 +331,10 @@ class Registry
                                 detail::BroadPhaseTreeHandle treeHandle)
     {
         const auto& concreteShape = std::get<Shape>(shapeInstance.mShape);
-        const auto oldAABB = shapeInstance.mBoundingBox;
         shapeInstance.mBoundingBox = detail::computeAABB(concreteShape, newTransform);
-        tree.moveProxy(treeHandle, detail::AABB::combine(oldAABB, shapeInstance.mBoundingBox));
+        tree.moveProxy(
+            treeHandle,
+            bulletMotionBox(concreteShape, shapeInstance.mEntityTransform, newTransform, shapeInstance.mBoundingBox));
     }
 
     static void translateDynamicShape(ShapeInstance& shapeInstance,
@@ -402,10 +422,12 @@ ShapeId Registry<EntityId, Method>::addShape(EntityId entityId,
 
     auto& tree = treeFor(entity.mType);
     const auto shapeAABB = detail::computeAABB(shape, entity.mTransform);
-    const auto treeHandle = tree.addProxy(shapeId, shapeAABB, categoryBits, maskBits);
-
     const Transform previousTransform =
         entity.mType == BodyType::Bullet ? mBulletPreviousTransforms.at(entityId) : entity.mTransform;
+    const auto treeAABB = entity.mType == BodyType::Bullet
+                              ? bulletMotionBox(shape, previousTransform, entity.mTransform, shapeAABB)
+                              : shapeAABB;
+    const auto treeHandle = tree.addProxy(shapeId, treeAABB, categoryBits, maskBits);
 
     if (reuseShapeId)
     {
@@ -712,10 +734,10 @@ std::vector<typename Registry<EntityId, Method>::EntityCollision> Registry<Entit
                 continue;
 
             const auto& previousTransform = mBulletPreviousTransforms.at(id);
-            const auto oldAABB = std::visit(
-                [&](const auto& shape) { return detail::computeAABB(shape, previousTransform); }, shape.mShape);
-
-            queries.emplace_back(detail::AABB::combine(oldAABB, shape.mBoundingBox));
+            queries.emplace_back(std::visit(
+                [&](const auto& concreteShape)
+                { return bulletMotionBox(concreteShape, previousTransform, entity.mTransform, shape.mBoundingBox); },
+                shape.mShape));
             shapesQueried.push_back(shapeId);
         }
     }
