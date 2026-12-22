@@ -74,18 +74,12 @@ struct Rotation
 
     constexpr Rotation& operator+=(const Rotation& other)
     {
-        angleRadians += other.angleRadians;
-        sin = sin * other.cos + cos * other.sin;
-        cos = cos * other.cos - sin * other.sin;
-        return *this;
+        return *this = *this + other;
     }
 
     constexpr Rotation& operator-=(const Rotation& other)
     {
-        angleRadians -= other.angleRadians;
-        sin = sin * other.cos - cos * other.sin;
-        cos = cos * other.cos + sin * other.sin;
-        return *this;
+        return *this = *this - other;
     }
 
     constexpr Rotation& operator+=(float angle)

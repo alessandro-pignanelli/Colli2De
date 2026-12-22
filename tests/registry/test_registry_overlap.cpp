@@ -170,3 +170,20 @@ TEMPLATE_TEST_CASE("Registry overlapShape leaves the registry unchanged",
     CHECK(registry.size() == 1);
     CHECK(registry.getCollidingPairs().empty());
 }
+
+TEMPLATE_TEST_CASE("Registry moveEntity turns the shapes of an entity by the rotation it is moved by",
+                   "[Registry][Overlap]",
+                   PlainRegistry,
+                   GridRegistry)
+{
+    constexpr float quarterTurn = 1.5707964f;
+    auto registry = makeRegistry<TestType>();
+    registry.createEntity(1, BodyType::Dynamic, Transform({0.0f, 0.0f}));
+    registry.addShape(1, makeRectangle({0.0f, 0.0f}, 2.0f, 0.1f));
+
+    registry.moveEntity(1, Transform({0.0f, 0.0f}, quarterTurn));
+
+    const Polygon probe = makeRectangle({0.0f, 0.0f}, 0.2f, 0.2f);
+    CHECK(registry.overlapShape(probe, Transform({0.0f, 1.5f})).size() == 1);
+    CHECK(registry.overlapShape(probe, Transform({1.5f, 0.0f})).empty());
+}
