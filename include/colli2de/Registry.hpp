@@ -1016,7 +1016,7 @@ bool Registry<EntityId, Method>::areColliding(EntityId entityAId, EntityId entit
     const auto& entityA = mEntities.at(entityAId);
     const auto& entityB = mEntities.at(entityBId);
 
-    if (entityA.mType == BodyType::Static && entityB.mType == BodyType::Static)
+    if (entityAId == entityBId || (entityA.mType == BodyType::Static && entityB.mType == BodyType::Static))
         return false;
 
     if (entityA.mType == BodyType::Bullet && entityB.mType == BodyType::Bullet)
