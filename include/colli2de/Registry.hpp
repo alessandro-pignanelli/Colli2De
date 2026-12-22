@@ -208,7 +208,8 @@ class Registry
     TreeType mTrees[3]; // 0: Static, 1: Dynamic, 2: Bullet
 
     tsl::robin_map<EntityId, Transform> mBulletPreviousTransforms;
-    uint32_t mPreviousAllCollisionsCount = 1024;
+    static constexpr uint32_t initialCollisionsCapacity = 1024;
+    uint32_t mPreviousAllCollisionsCount = initialCollisionsCapacity;
     size_t mMaxThreadCount = std::max(1u, std::thread::hardware_concurrency());
 
     constexpr inline TreeType& treeFor(BodyType type)
@@ -1344,7 +1345,7 @@ void Registry<EntityId, Method>::clear()
     treeFor(BodyType::Dynamic).clear();
     treeFor(BodyType::Bullet).clear();
     mBulletPreviousTransforms.clear();
-    mPreviousAllCollisionsCount = 1000;
+    mPreviousAllCollisionsCount = initialCollisionsCapacity;
 }
 
 template <typename EntityId, PartitioningMethod Method>
@@ -1864,9 +1865,7 @@ bool Registry<EntityId, Method>::operator==(const Registry& other) const
             return false;
     }
 
-    if (mPreviousAllCollisionsCount != other.mPreviousAllCollisionsCount)
-        return false;
-
+    // The capacity reserved for the colliding pairs only depends on the queries made, not on the scene
     return true;
 }
 

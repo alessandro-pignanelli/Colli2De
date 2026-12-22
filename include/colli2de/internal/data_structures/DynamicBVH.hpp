@@ -452,6 +452,7 @@ void DynamicBVH<IdType>::clear()
 {
     mNodes.clear();
     mNodeCount = 0;
+    mProxyCount = 0;
     mRootIndex = INVALID_NODE_INDEX;
     mNextAvailableIndex = INVALID_NODE_INDEX;
     allocateNodes(initialCapacity);
