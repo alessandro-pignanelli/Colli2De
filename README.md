@@ -492,8 +492,8 @@ A polygon is defined by its vertices. Colli2De supports only convex polygons wit
 
 The library provides several utility functions to create polygons:
 - `makeRegularPolygon(n, center, radius, rotation = 0.0f)`: creates a regular polygon with `n` vertices, centered at the specified position, with the given radius and rotation in radians.
-- `makePolygon(vertices)`: creates a polygon from a list of vertices. The vertices must be provided in counter-clockwise order, and the polygon must be convex. The maximum number of vertices is 8.
-- `makeTriangle(v0, v1, v2)`: creates a triangle from three vertices.
+- `makePolygon(vertices)`: creates the convex hull of a list of 3 to 8 points, given in any order. Points inside the hull, duplicates and points along its edges are dropped, and the vertices run counter-clockwise. Points that already form a convex counter-clockwise polygon keep their order.
+- `makeTriangle(v0, v1, v2)`: creates a triangle from three vertices that are not aligned, given in any order.
 - `makeRectangle(center, halfWidth, halfHeight, rotation = 0.0f)`: creates a rectangle with the specified center, half-width, half-height and rotation in radians.
 
 ```cpp

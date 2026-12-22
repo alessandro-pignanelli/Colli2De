@@ -129,6 +129,7 @@ struct Polygon
     constexpr Polygon(const std::array<Vec2, N>& verts, uint8_t count) requires(N <= MAX_POLYGON_VERTICES)
         : count(count)
     {
+        C2D_DEBUG_ASSERT(count >= 3 && count <= N, "A polygon needs between 3 and N vertices");
         for (uint8_t i = 0; i < count; ++i)
             vertices[i] = verts[i];
         computeNormals();
