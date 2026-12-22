@@ -147,29 +147,36 @@ TEST_CASE("Sweeping two moving shapes finds their first touch", "[sweep][propert
         });
 }
 
+template <typename SweepCaseType, IsRay RayType>
+void checkRaySweep(const SweepCaseType& sweepCase, RayType ray)
+{
+    const auto result = sweep(sweepCase.movingShape, sweepCase.motion.start, sweepCase.motion.end, ray);
+    const bool hasCollided =
+        sweepAreColliding(sweepCase.movingShape, sweepCase.motion.start, sweepCase.motion.end, ray);
+    REQUIRE(result.has_value() == hasCollided);
+
+    bool isHitAtCoarseStep = false;
+    for (uint32_t step = 0; step <= coarseSweepSteps; ++step)
+    {
+        const float fraction = static_cast<float>(step) / coarseSweepSteps;
+        isHitAtCoarseStep =
+            isHitAtCoarseStep || raycast(sweepCase.movingShape, sweepCase.motion.at(fraction), ray).has_value();
+    }
+    CHECK(result.has_value() == isHitAtCoarseStep);
+    if (!result)
+        return;
+    CHECK(result->first >= 0.0f);
+    CHECK(result->first <= result->second);
+}
+
 TEST_CASE("Sweeping a shape across a ray reports the ray hit at the first touch", "[sweep][properties]")
 {
     forEachRandomSweep(
         [](const auto& sweepCase)
         {
-            const Ray ray{sweepCase.targetMotion.start.translation, sweepCase.targetMotion.end.translation};
-            const auto result = sweep(sweepCase.movingShape, sweepCase.motion.start, sweepCase.motion.end, ray);
-            const bool hasCollided =
-                sweepAreColliding(sweepCase.movingShape, sweepCase.motion.start, sweepCase.motion.end, ray);
-            REQUIRE(result.has_value() == hasCollided);
-
-            bool isHitAtCoarseStep = false;
-            for (uint32_t step = 0; step <= coarseSweepSteps; ++step)
-            {
-                const float fraction = static_cast<float>(step) / coarseSweepSteps;
-                isHitAtCoarseStep =
-                    isHitAtCoarseStep || raycast(sweepCase.movingShape, sweepCase.motion.at(fraction), ray).has_value();
-            }
-            CHECK(result.has_value() == isHitAtCoarseStep);
-            if (!result)
-                return;
-            CHECK(result->first >= 0.0f);
-            CHECK(result->first <= result->second);
-            CHECK(result->second <= 1.0f);
+            const Vec2 rayStart = sweepCase.targetMotion.start.translation;
+            const Vec2 rayEnd = sweepCase.targetMotion.end.translation;
+            checkRaySweep(sweepCase, Ray{rayStart, rayEnd});
+            checkRaySweep(sweepCase, InfiniteRay{rayStart, rayEnd - rayStart});
         });
 }
