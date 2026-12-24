@@ -3,7 +3,7 @@
 #include <stdexcept>
 #include <string>
 
-#if defined(DBG) || defined(ENABLE_ASSERT)
+#if defined(C2D_ENABLE_ASSERTS) || defined(DBG) || defined(ENABLE_ASSERT)
 
 #define C2D_DETAIL_DEBUG_ASSERT_2_ARGS(condition, message)                                                             \
     do                                                                                                                 \

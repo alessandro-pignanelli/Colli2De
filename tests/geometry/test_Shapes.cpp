@@ -144,7 +144,7 @@ TEST_CASE("Polygons built from vertex arrays keep their vertices", "[Shapes][Pol
     checkConvexCounterClockwise(polygon);
 }
 
-#if defined(DBG) || defined(ENABLE_ASSERT)
+#ifdef C2D_ENABLE_ASSERTS
 TEST_CASE("Invalid polygons are rejected", "[Shapes][Polygon]")
 {
     const std::array<Vec2, 3> vertices{Vec2{0.0f, 0.0f}, Vec2{1.0f, 0.0f}, Vec2{0.0f, 1.0f}};

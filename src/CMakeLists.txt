@@ -65,7 +65,8 @@ target_link_libraries(${PROJECT_NAME}
 
 target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_23)
 
-target_compile_definitions(${PROJECT_NAME} PRIVATE $<$<CONFIG:Debug>:DBG>)
+# The registry is a template: its assertions are compiled by the code that uses it
+target_compile_definitions(${PROJECT_NAME} PUBLIC $<$<CONFIG:Debug>:C2D_ENABLE_ASSERTS>)
 
 set_target_properties(${PROJECT_NAME} PROPERTIES DEBUG_POSTFIX ${CMAKE_DEBUG_POSTFIX})
 set_target_properties(${PROJECT_NAME} PROPERTIES
