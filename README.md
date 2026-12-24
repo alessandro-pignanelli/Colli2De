@@ -16,12 +16,18 @@ Colli2De fills this gap by providing a lightweight, easy-to-use efficient librar
 - Support for different body types: static, dynamic, and bullet bodies. [See more details](#body-types).
 - Collision detection for various shapes: circles, capsules, line segments, and convex polygons.
 - Easy-to-use collision queries that return pairs of colliding entities or check if two entities are colliding.
+- Overlap queries that find the shapes a given shape would touch, without adding it to the registry.
 - Easy-to-use ray casting for both finite and infinite rays, with support for ray casting queries that return hits.
+- Collision filtering through category and mask bits.
+- Binary serialization, with optional support for [cereal](https://uscilab.github.io/cereal/).
+- Public narrow phase functions, to test shapes you keep outside a registry.
 
 
 ## Building
 
-Colli2De uses CMake (version 3.22 or later). The repository provides helper scripts for common tasks.
+Colli2De needs CMake 3.22 or later and a compiler and standard library that support C++23, including `<format>`. Its only required dependency, [robin-map](https://github.com/Tessil/robin-map), is downloaded while configuring if it is not already installed. The quick start and the tests also use `<print>`.
+
+The repository provides helper scripts for common tasks. They use [Ninja](https://ninja-build.org/) and `g++`, which on Windows comes with MinGW-w64.
 
 ### Windows
 
@@ -43,7 +49,41 @@ build.bat --cmake --release
 ./build.sh --cmake --release
 ```
 
-The library can also be added to an existing CMake project using `add_subdirectory` and linking to the target `colli2de`.
+`build.sh` also installs the library to `install/Debug` or `install/Release`.
+
+### Using the Library in a CMake Project
+
+Add the sources to your project:
+
+```cmake
+add_subdirectory(Colli2De)
+target_link_libraries(your_target PRIVATE colli2de)
+```
+
+Or install the library, then find the installed package:
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DC2D_UNIT_TESTS=OFF -DCMAKE_INSTALL_PREFIX=/path/to/colli2de
+cmake --build build --config Release
+cmake --install build --config Release
+```
+
+```cmake
+find_package(colli2de 0.2 REQUIRED) # With /path/to/colli2de in CMAKE_PREFIX_PATH
+target_link_libraries(your_target PRIVATE colli2de::colli2de)
+```
+
+Either way, targets that link the library are compiled as C++23.
+
+### CMake Options
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `C2D_UNIT_TESTS` | `ON` | Build the tests. Ignored when the library is added to another project. |
+| `C2D_USE_CEREAL` | `OFF` | Support serialization through cereal. |
+| `C2D_ENABLE_LTO` | `OFF` | Enable link time optimization. |
+| `C2D_WARNINGS_AS_ERRORS` | `OFF` | Treat the compiler warnings of the library as errors. |
+| `C2D_BOX2D_REFERENCE_BENCHMARKS` | `OFF` | Build benchmarks that run the same scenes on Box2D, which is downloaded. |
 
 ### Running the Tests
 
@@ -136,29 +176,30 @@ The library supports three body types, accessible via the `BodyType` enum in the
 
 ### Registry Class
 
-The `Registry` class is the core of Colli2De, managing entities and their shapes for fast collision detection. The class has been designed to be used in a entity-component-system (ECS) style, i.e., entities are identified by a unique ID of the given template type.  
+The `Registry` class is the core of Colli2De, managing entities and their shapes for fast collision detection. The class has been designed to be used in an entity-component-system (ECS) style, i.e., entities are identified by a unique ID of the given template type.  
 An entity is a combination of an ID, a BodyType, a Transform (position and rotation) and a list of shapes. The registry allows you to create, remove, and manipulate entities and their shapes.  
 An entity can be composed of multiple shapes, whose position and rotation are relative to the entity's Transform, and which cannot be moved independently.  
-Beware that the registry **is not designed as thread-safe**, so you should not modify it from multiple threads at the same time. You can still query the registry from multiple threads, but you should ensure that no modifications are made while querying it.  
-The registry's methods are designed to assume that the user won't make any invalid calls, such as trying to create an entity with an ID that already exists or trying to remove a shape that doesn't exist. If you need to handle such cases, you should check for the existence of the entity or shape before calling the methods, as they will result in failed assertions in debug mode and undefined behavior in release mode.
+Beware that the registry **is not designed as thread-safe**, so you should not modify it from multiple threads at the same time. You can still query the registry from multiple threads, but you should ensure that no modifications are made while querying it. The exception is `getCollidingPairs`, which must not run on several threads at once for the same registry: it already splits its work among threads by itself, see [`setMaxThreadCount`](#utility-methods).  
+The registry's methods are designed to assume that the user won't make any invalid calls, such as trying to create an entity with an ID that already exists or trying to remove a shape that doesn't exist. If you need to handle such cases, you should check for the existence of the entity or shape before calling the methods, as they will throw a `std::runtime_error` in debug builds and result in undefined behavior in release builds.
 
 #### Creating the registry
 
-`Registry<EntityIdType, PartitioningMethod::Grid>::Registry()`: creates a new registry with the default cell size of 120.
+`Registry<EntityIdType>::Registry()`: creates a new registry without partitioning.  
+`Registry<EntityIdType, PartitioningMethod::Grid>::Registry()`: creates a new registry with the default cell size of 120.  
 `Registry<EntityIdType, PartitioningMethod::Grid>::Registry(cellSize)`: creates a new registry with the specified cell size.
 
 The `Registry` class is a templated class that takes two template parameters, `EntityIdType`, which is the type of the entity ID, and `PartitioningMethod`, which determines how the registry partitions space for efficient collision detection.  
-`EntityIdType` allows for flexibility in choosing the type of entity ID, such as `int` or more complex types like `std::string` or `entt::entity` (from the [EnTT](https://github.com/skypjack/entt) library).  
+`EntityIdType` allows for flexibility in choosing the type of entity ID, such as `int` or more complex types like `std::string` or `entt::entity` (from the [EnTT](https://github.com/skypjack/entt) library). The type needs a `std::hash` specialization, `==` and `<`. Serialization copies the bytes of the IDs, so it only works with trivially copyable types: not with `std::string`.  
 `PartitioningMethod` can be:
-- `None`: the registry will not use any spatial partitioning, and all entities will be stored in a single list. This is suitable for small scenes with few entities, where the overhead of partitioning would be greater than the benefits.
+- `None` (default): the registry will not use any spatial partitioning, and stores all the shapes of the same body type in a single tree. This is suitable for small scenes with few entities, where the overhead of partitioning would be greater than the benefits.
 - `Grid`: the registry will use a grid-based partitioning method to efficiently manage collisions and ray casting queries, which is more suitable for larger scenes with many entities.  
 
 When using `Grid`, the cell size can be specified through the constructor to optimize performance for your specific use case, with a default value of 120 otherwise (thought as 120 pixels, dividing a 1920 x 1080 screen into a 16 x 9 grid).  
-The `Registry` class is not unit-agnostic, meaning you can use any unit of measurement for positions and sizes of entities and shapes, as well as for the size of the grid cells. The `cellSize` parameter can then be adjusted to match the scale of your game world or application. The optimal cell size is balanced based on the scale of your entities and the density of collisions in your scene. A larger cell size leads to a faster entity movement and reduced partition overhead due to fewer cells, but slower collision detection in dense scenes due to larger internal trees.
+The `Registry` class is unit-agnostic, meaning you can use any unit of measurement for positions and sizes of entities and shapes, as well as for the size of the grid cells. The `cellSize` parameter, a whole number, can then be adjusted to match the scale of your game world or application. The optimal cell size is balanced based on the scale of your entities and the density of collisions in your scene. A larger cell size leads to a faster entity movement and reduced partition overhead due to fewer cells, but slower collision detection in dense scenes due to larger internal trees.
 
 #### Creating and removing entities
 
-`void createEntity(id, bodyType, transform)`:
+`void createEntity(id, bodyType, transform = Transform{})`:
 - `id`: unique identifier for the entity.
 - `bodyType`: describes how the entity responds to collisions.
 - `transform`: specifies the position and rotation of the entity.  
@@ -183,15 +224,15 @@ registry.removeEntity(1);
 
 #### Handling shapes
 
-`ShapeId addShape(id, shape, categoryBits, maskBits = ~0ull)`:
+`ShapeId addShape(id, shape, categoryBits = 1, maskBits = ~0ull)`:
 - `id`: unique identifier of the entity to which you want to add the shape.
 - `shape`: the shape to be added, which can be a `Circle`, `Capsule`, `Segment`, or `Polygon`.
            [See more](#shapes) on how to create shapes.
 - `categoryBits`: a bitmask that defines the category of the shape, used for collision filtering.
 - `maskBits`: a bitmask that defines which categories this shape can collide with.
-- -> `ShapeId`: a unique identifier for the shape within the entity.  
+- -> `ShapeId`: a unique identifier for the shape within the registry.  
 
-This method adds a shape to the specified entity and returns a `ShapeId`, which is a unique identifier for the shape within the entity. Make sure that the specified entity ID exists in the registry before calling this method.
+This method adds a shape to the specified entity and returns a `ShapeId`, which is a unique identifier for the shape within the whole registry. The identifier of a removed shape can be given to a shape added later. Make sure that the specified entity ID exists in the registry before calling this method.
 The shape's position and rotation are relative to the entity's Transform. This means that when you move or rotate the entity, all its shapes will move and rotate accordingly.
 The returned `ShapeId` will be referenced in the collision manifolds and ray casting results, allowing you to identify which shape was involved in a collision or hit. You can also use it to remove the shape later.
 
@@ -207,7 +248,7 @@ Entities are not designed to have their shapes added and removed frequently, so 
 - `shapeId`: unique identifier of the shape you want to activate or deactivate.
 - `isActive`: a boolean value indicating whether the shape should be active or not.  
 
-This method allows you to activate or deactivate a shape within an entity without removing it. When a shape is inactive, it will not participate in collision detection or ray casting queries, but it will still be part of the entity and can be reactivated later. This is useful for temporarily disabling shapes without losing their data. When a shape is deactivated, it will stay inactive until explicitly reactivated.
+This method allows you to activate or deactivate a shape within an entity without removing it. When a shape is inactive, it will not participate in collision detection, overlap or ray casting queries, but it will still be part of the entity and can be reactivated later. This is useful for temporarily disabling shapes without losing their data. When a shape is deactivated, it will stay inactive until explicitly reactivated.
 
 ```cpp
 // Add a circle shape to the entity with ID 1
@@ -224,6 +265,7 @@ registry.removeShape(shapeId);
 
 Since Colli2De is not a physics engine, it does not handle forces or velocities. Instead, it provides methods to directly manipulate the position and rotation of entities, either by teleporting them to a new position or moving them by a given offset.  
 For bullet bodies, the registry stores the last position of the entity before the update, so that collisions can be computed at different positions along the movement path. This means that bullets should be moved only once per frame to ensure accurate collision detection, but it's best to apply this also to dynamic entities for performance reasons: compute the final position of the entity after all transformations have been applied, and then call one of the following methods to update the entity's position and rotation.  
+A bullet keeps colliding along its last motion until it is moved again: when a bullet stops, move it by `Vec2{0.0f, 0.0f}` so that only its current position is tested. Teleporting a bullet counts as a motion too, so it collides with what lies between its old and new positions.  
 Note that it's possible to move static entities as well, but this is not recommended since they are not designed to change position or rotation after creation. Still, it's more efficient to just move the static entity rather than removing it and creating a new one at the new position, this is why Colli2De allows it.
 
 `void teleportEntity(id, transform)`:
@@ -240,13 +282,13 @@ This method updates the entity's position to the specified translation, keeping 
 
 `void moveEntity(id, deltaTransform)`:
 - `id`: unique identifier of the entity you want to move.
-- `deltaTransform`: a `Transform` object describing the delta Transform to apply to the entity, relative to its current position and rotation.  
+- `deltaTransform`: a `Transform` object describing the translation and rotation to add to the current ones. The translation is along the world axes, whatever the rotation of the entity.  
 
 This method updates the entity's Transform by applying the specified delta transform. Make sure that the specified entity ID exists in the registry before calling this method.
 
 `void moveEntity(id, deltaTranslation)`:
 - `id`: unique identifier of the entity you want to move.
-- `deltaTranslation`: a `Translation` object describing the delta translation to apply to the entity, relative to its current position, without changing its rotation.  
+- `deltaTranslation`: a `Translation` object describing the translation to add to the current position along the world axes, without changing the rotation.  
 
 This method updates the entity's position by adding the specified translation to its current position, keeping its current rotation. It's a faster alternative to the previous overload if you only need to change the position of the entity without changing its rotation.  
   
@@ -269,25 +311,25 @@ The registry provides several methods to query collisions between entities and s
 `std::vector<EntityCollision> getCollidingPairs()`:
 - -> `std::vector<EntityCollision>`: list of objects representing all currently colliding entity pairs in the registry.  
 
-This method returns a list of all pairs of entities that are currently colliding, taking into account their positions, shapes, BodyType and shapes' active state. Each pair is represented by an [`EntityCollision`](#entitycollision) object, describing the two colliding entities and their shapes.  
+This method returns a list of all pairs of entities that are currently colliding, taking into account their positions, shapes, BodyType, shapes' active state and [filtering](#collision-filtering). Each pair is represented by an [`EntityCollision`](#entitycollision) object, describing the two colliding entities and their shapes.  
 Note that:
 - Each pair is returned only once, i.e., if shape A collides with shape B, either (A, B) or (B, A) will be returned, but not both.
 - The same pair of entities may appear multiple times in the list if they have multiple shapes that are colliding.
 - Two shapes belonging to the same entity cannot collide since they cannot be moved independently from each other.  
 - The pairs are returned in this order:
-  - Static vs Dynamic entities.
-  - Static vs Bullet entities.
+  - Dynamic vs Static entities.
   - Dynamic vs Dynamic entities.
-  - Dynamic vs Bullet entities.
+  - Bullet vs Static entities.
+  - Bullet vs Dynamic entities.
   - Bullet vs Bullet entities.  
 
 `std::vector<EntityCollision> getCollisions(id)`:
 - `id`: unique identifier of the entity for which you want to get the collisions.
 - -> `std::vector<EntityCollision>`: list of objects representing all currently colliding pairs for the specified entity.  
 
-This method returns a list of all pairs of entities that are currently colliding with the specified entity, taking into account its position, shapes, BodyType and shapes' active state. Each pair is represented by an [`EntityCollision`](#entitycollision) object, describing the two colliding entities and their shapes.  
+This method returns a list of all the collisions of the specified entity, taking into account its position, shapes, BodyType, shapes' active state and [filtering](#collision-filtering). Each pair is represented by an [`EntityCollision`](#entitycollision) object, describing the two colliding entities and their shapes.  
 Note that:
-- Each pair is returned only once, i.e., if shape A collides with shape B, either (A, B) or (B, A) will be returned, but not both.
+- Each pair is returned only once, and the specified entity is always entity A.
 - The same entity may appear multiple times in the list if it has multiple shapes that are colliding with the specified entity.
 - Two shapes belonging to the same entity cannot collide since they cannot be moved independently from each other.   
 - The pairs are returned in this order:
@@ -300,10 +342,10 @@ Note that:
 - `idB`: unique identifier of the second entity.
 - -> `bool`: true if the entities are colliding, false otherwise.
 
-This method checks if the two specified entities are currently colliding, taking into account their positions, shapes, BodyType and shapes' active state. It returns true if the entities are colliding, false otherwise.
+This method checks if the two specified entities are currently colliding, taking into account their positions, shapes, BodyType, shapes' active state and [filtering](#collision-filtering). It returns true if the entities are colliding, false otherwise.
 
 ```cpp
-// Get all colliding pairs in the registry
+// Get all colliding pairs in the registry, a c2d::Registry<int>
 const std::vector<c2d::Registry<int>::EntityCollision> pairs = registry.getCollidingPairs();
 for (const auto& collision : pairs)
 {
@@ -334,9 +376,9 @@ This method answers "what would this shape touch if it were here?" without creat
 
 ```cpp
 // Is there floor in the thin strip below the feet of entity 1, whose box is 1 wide and 2 tall?
-constexpr c2d::BitMaskType FloorCategory = 0b10;
+constexpr c2d::BitMaskType FLOOR_CATEGORY = 0b10;
 const c2d::Polygon feet = c2d::makeRectangle(c2d::Vec2{0.0f, -1.05f}, 0.5f, 0.05f);
-const bool isOnGround = !registry.overlapShape(feet, registry.getEntityTransform(1), FloorCategory).empty();
+const bool isOnGround = !registry.overlapShape(feet, registry.getEntityTransform(1), FLOOR_CATEGORY).empty();
 ```
 
 #### Ray casting
@@ -348,7 +390,7 @@ const bool isOnGround = !registry.overlapShape(feet, registry.getEntityTransform
 
 This method takes either a finite [`Ray`](#ray) object or an [`InfiniteRay`](#infiniteray) object and performs a ray casting query, returning a set of all shapes hit by the ray. Each hit is represented by a [`RaycastHit`](#raycasthit) object, describing the hit entities and shapes. The ray is cast against all shapes in the registry that match the specified mask bits. Since the hits are returned in the order they were hit by the ray, `std::set` is used as return type for automatic sorting of the hits.
 
-`RaycastHit firstHitRayCast(ray, maskBits = ~0ull)`:
+`std::optional<RaycastHit> firstHitRayCast(ray, maskBits = ~0ull)`:
 - `ray`: an object representing the ray to cast.
 - `maskBits`: a bitmask used to filter the shapes that can be hit by the ray.
 - -> `std::optional<RaycastHit>`: the first hit shape by the ray or an empty optional if no shapes were hit.  
@@ -399,7 +441,7 @@ The registry provides methods to serialize and deserialize its state to and from
   
 `void serialize(std::ostream& out)`: serializes the registry to the given output stream.  
 
-`static Registry deserialize(std::istream& in)`: deserializes a registry from the given input stream and returns the reconstructed registry. Note that this method assumes that the input stream contains a valid serialized registry. Providing an invalid or corrupted stream will lead to undefined behavior.  
+`static Registry deserialize(std::istream& in)`: deserializes a registry from the given input stream and returns the reconstructed registry. Note that this method assumes that the input stream contains a valid serialized registry. Providing an invalid or corrupted stream will lead to undefined behavior. The format is the memory layout of the machine: load the data on the same platform, with the same version of the library. The maximum thread count is not saved.  
 
 ```cpp  
 std::ofstream outFile("registry.bin", std::ios::binary);
@@ -411,15 +453,18 @@ if (outFile)
 std::ifstream inFile("registry.bin", std::ios::binary);
 if (inFile)
 {
-    c2d::Registry registry = c2d::Registry::deserialize(inFile);
+    // Use the same template arguments as the serialized registry
+    auto loadedRegistry = c2d::Registry<uint32_t, c2d::PartitioningMethod::Grid>::deserialize(inFile);
     // Use the deserialized registry
 }
 ```
 
-In addition, Colli2De support serialization through the [Cereal](https://uscilab.github.io/cereal/) library, which provides a flexible and efficient way to serialize C++ data structures, also supporting various formats and cross-platform compatibility.  
-To use cereal serialization, compile with `-DC2D_USE_CEREAL=ON` or manully change the CMake option `C2D_USE_CEREAL` to `ON` when building the library.
+In addition, Colli2De supports serialization through the [Cereal](https://uscilab.github.io/cereal/) library, which provides a flexible and efficient way to serialize C++ data structures, also supporting various formats and cross-platform compatibility.  
+To use cereal serialization, compile with `-DC2D_USE_CEREAL=ON` or manually change the CMake option `C2D_USE_CEREAL` to `ON` when building the library.
 
 ```cpp
+#include <cereal/archives/binary.hpp>
+
 std::ofstream outFile("registry.cereal", std::ios::binary);
 if (outFile)
 {
@@ -438,6 +483,8 @@ if (inFile)
 ```
 
 #### Utility methods
+
+`Transform getEntityTransform(id)`: returns the current position and rotation of the entity.  
 
 `size_t size()`: returns the number of entities in the registry.  
 
@@ -470,10 +517,10 @@ c2d::Circle circle{c2d::Vec2{0.0f, 0.0f}, 1.0f};
 
 #### Capsule
 
-A capsule is defined by its two endpoints and radius. It can be thought as a combination of a rectangle and two semicircles. It is represented by the `Capsule` struct in the `c2d` namespace.
+A capsule is defined by the centers of its two semicircles and their radius. It can be thought as a combination of a rectangle and two semicircles. It is represented by the `Capsule` struct in the `c2d` namespace.
 
 ```cpp
-// Capsule with endpoints at (0, 0) and (1, 0) with radius 0.5f
+// Capsule with semicircles centered at (0, 0) and (1, 0) with radius 0.5f
 c2d::Capsule capsule{c2d::Vec2{0.0f, 0.0f}, c2d::Vec2{1.0f, 0.0f}, 0.5f};
 ```
 
@@ -491,7 +538,7 @@ c2d::Segment segment{c2d::Vec2{0.0f, 0.0f}, c2d::Vec2{1.0f, 0.0f}};
 A polygon is defined by its vertices. Colli2De supports only convex polygons with a maximum of 8 vertices. It is represented by the `Polygon` struct in the `c2d` namespace.  
 
 The library provides several utility functions to create polygons:
-- `makeRegularPolygon(n, center, radius, rotation = 0.0f)`: creates a regular polygon with `n` vertices, centered at the specified position, with the given radius and rotation in radians.
+- `makeRegularPolygon(n, center, radius, rotation = 0.0f)`: creates a regular polygon with `n` vertices, from 3 to 8, centered at the specified position, with the given radius and rotation in radians.
 - `makePolygon(vertices)`: creates the convex hull of a list of 3 to 8 points, given in any order. Points inside the hull, duplicates and points along its edges are dropped, and the vertices run counter-clockwise. Points that already form a convex counter-clockwise polygon keep their order.
 - `makeTriangle(v0, v1, v2)`: creates a triangle from three vertices that are not aligned, given in any order.
 - `makeRectangle(center, halfWidth, halfHeight, rotation = 0.0f)`: creates a rectangle with the specified center, half-width, half-height and rotation in radians.
@@ -541,14 +588,14 @@ struct Manifold
 };
 ```
 
-The `ManifoldPoint` structure describes a single contact point in the collision, including the position of the contact point, the anchors relative to each shape's origin, and the separation distance. It is defined as follows:
+The `ManifoldPoint` structure describes a single contact point in the collision, including the position of the contact point, the same point in the local coordinates of each entity, and the separation distance. It is defined as follows:
 
 ```cpp
 struct ManifoldPoint
 {
     Vec2 point;       // Contact point in absolute coordinates
-    Vec2 anchorA;     // Contact point relative to shape A origin
-    Vec2 anchorB;     // Contact point relative to shape B origin
+    Vec2 anchorA;     // Contact point in the local coordinates of entity A
+    Vec2 anchorB;     // Contact point in the local coordinates of entity B
     float separation; // Negative if overlapping, positive if separated
 };
 ```
@@ -568,7 +615,7 @@ struct ShapeOverlap
 
 ### RaycastHit
 
-The `RaycastHit` structure contains information about a ray casting hit, including the entity and shape that was hit, the entry and exit points of the ray, and the distance from the ray's start to the entry and exit point. It is defined as follows:
+The `RaycastHit` structure contains information about a ray casting hit, including the entity and shape that was hit, the entry and exit points of the ray, and the times at which the ray reaches them. It is defined as follows:
 
 ```cpp
 template <typename IdType>
@@ -582,9 +629,9 @@ struct RaycastHit
 };
 ```
 
-The `Registry` class returns a `RaycastHit` object for each hit shape in the ray casting queries. The `IdType` is defined as `std::pair<EntityId, ShapeId>`, which allows you to identify the entity and shape that was hit by the ray. The `entry` and `exit` points are the points on the perimeter of the shape where the ray enters and exits the shape, respectively. The `entryTime` and `exitTime` values are the normalized times of entry and exit along the ray's path:
-- If the ray is finite (`Ray` class), `entryTime` and `exitTime` are in the range [0, 1], where 0 means the ray hit the shape at its start point, and 1 means it hit the shape at its end point.
-- If the ray is infinite (`InfiniteRay` class), `entryTime` and `exitTime` are in the range [0, +∞), where 0 means the ray hit the shape at its start point, and values greater than 0 indicate the distance from the ray's start point to the hit point along the ray's direction.
+The `Registry` class returns a `RaycastHit` object for each hit shape in the ray casting queries. The `IdType` is defined as `std::pair<EntityId, ShapeId>`, which allows you to identify the entity and shape that was hit by the ray. The `entry` and `exit` points are the points on the perimeter of the shape where the ray enters and exits the shape, respectively. If the ray starts or ends inside the shape, they are the start or end point of the ray. The `entryTime` and `exitTime` values are the normalized times of entry and exit along the ray's path:
+- If the ray is finite (`Ray` class), `entryTime` and `exitTime` are in the range [0, 1], where 0 is the start point of the ray and 1 is its end point.
+- If the ray is infinite (`InfiniteRay` class), `entryTime` and `exitTime` are in the range [0, +∞), where 0 is the start point of the ray and 1 is one length of `direction` away from it. They are distances if `direction` has length 1.
 
 ### Narrow phase functions
 
@@ -641,12 +688,11 @@ public:
 
 #### Rotation
 
-The `Rotation` class represents a rotation in radians and provides methods to apply the rotation to a vector, compute the inverse rotation, and rotate a vector by the rotation. It is defined as follows:
+The `Rotation` class represents a rotation in radians and provides methods to rotate a vector, compute the inverse rotation, and rotate a vector by the inverse rotation. Positive angles are counter-clockwise when the Y axis points up. It is defined as follows:
 
 ```cpp
 struct Rotation
 {
-public:
     float angleRadians = 0.0f;
     float sin = 0.0f;
     float cos = 1.0f;
@@ -716,7 +762,7 @@ struct InfiniteRay
 The `BodyType` enum defines the types of bodies that can be created in the registry. It is used to specify how an entity responds to collisions and is defined as follows:
 
 ```cpp
-enum class BodyType
+enum class BodyType : uint8_t
 {
     Static = 0,
     Dynamic,
@@ -764,12 +810,12 @@ constexpr c2d::BitMaskType ENEMY_MASK  = PLAYER_CATEGORY | ENVIRONMENT_CATEGORY;
 
 It's enough for one shape's mask bits to have one bit set in common with the other shape's category bits for a collision to occur, even if according to the other shape's mask bits the collision is not allowed.  
 Mask bits are set to `~0ull` (all bits set) by default, meaning that the shape can collide with all categories unless specified otherwise.  
-Mask bits are also used in ray casting queries to filter which shapes can be hit by the ray. When performing a ray casting query, you can specify the mask bits to limit the shapes that can be hit by the ray.  
+Ray casting and overlap queries take mask bits too: only the shapes whose category bits match them can be found. The masks of the shapes themselves are ignored.  
 
 ```cpp
 c2d::Ray ray{
-    .start = Vec2{0.0f, 0.0f},
-    .end = Vec2{1.0f, 1.0f}
+    .start = c2d::Vec2{0.0f, 0.0f},
+    .end = c2d::Vec2{1.0f, 1.0f}
 };
 
 // Cast a ray against all shapes that can be hit by the ray and belong to the ENEMY category
@@ -786,31 +832,24 @@ The trees described in this section live in the `c2d::detail` namespace, under `
 ### Collision Detection Flow (Partitioned Registry)
 
 1. **Entity creation**:
-    - A new entry is created inside a `std::map`, using the entity ID as the key.
+    - The entity is stored in a hash map, using the entity ID as the key.
 2. **Shape addition**:
-    - The shape is stored in a `std::vector` within the entity's entry in the registry.
-    - The AABB (Axis-Aligned Bounding Box) of the shape is computed and stored in the entity's entry.
-    - If the shape belongs to a static entity, the AABB is added to the static `BroadPhaseTree`.
-    - If the shape belongs to a dynamic entity, the AABB is added to the dynamic `BroadPhaseTree`.
-    - If the shape belongs to a bullet entity, the AABB is added to the bullet `BroadPhaseTree`.
+    - The shape is stored in a list shared by the whole registry, together with its AABB (Axis-Aligned Bounding Box). The entity only keeps the IDs of its shapes.
+    - The AABB is added to the `BroadPhaseTree` of the entity's BodyType: there is one for static, one for dynamic and one for bullet entities.
 3. **Entity movement**:
     - The entity's position and rotation are updated in the registry.
-    - For dynamic entities, the AABB of the entity is updated based on the new position and rotation.
-    - For bullet entities, the AABB is created to cover the entire movement path of the entity, allowing for swept collision detection.
-    - The AABB is reinserted into the right `BroadPhaseTree` based on the entity's BodyType.
+    - The AABB of each shape is updated, and moved inside its `BroadPhaseTree`.
+    - For bullet entities, the AABB covers the entire movement path of the shape, allowing for swept collision detection.
 4. **Collision detection**:
-    - For each dynamic or bullet entity, the broad-phase algorithm:
-        - Checks for potential collisions by querying the static `BroadPhaseTree` for overlapping AABBs.
-        - Checks for potential collisions by querying the dynamic `BroadPhaseTree` for overlapping AABBs.
-        - Checks for potential collisions by querying the bullet `BroadPhaseTree` for overlapping AABBs.
-    - For each pair of potential colliding entities, the narrow-phase algorithm:
-        - Computes the actual collision by checking if the shapes are overlapping based on their AABBs.
-        - If they are overlapping, it computes the collision manifold and stores it in the `EntityCollision` structure.
-        - For bullet entities, it checks for collisions at multiple positions along the movement path to ensure accurate collision detection (swept collision detection).
+    - The broad phase searches the trees for pairs of shapes whose AABBs overlap: dynamic shapes against static and dynamic ones, and bullet shapes against static, dynamic and bullet ones.
+    - For each pair, the narrow phase:
+        - Skips shapes of the same entity, inactive shapes and pairs excluded by the category and mask bits.
+        - Checks if the shapes actually touch and, if so, computes the collision manifold and stores it in an `EntityCollision` structure.
+        - For bullet entities, checks for collisions at multiple positions along the movement path (swept collision detection).
 
 ### Collision Detection Flow (Non-Partitioned Registry)
 
-The collision detection flow for a non-partitioned registry is exactly the same as for a partitioned registry, but shapes are stored inside a single `DynamicBVH` instance instead of storing them inside a `BroadPhaseTree` containing multiple `DynamicBVH` instances.
+The collision detection flow for a non-partitioned registry is exactly the same as for a partitioned registry, but each BodyType has a single `DynamicBVH` instance instead of a `BroadPhaseTree` containing multiple `DynamicBVH` instances.
 
 ### DynamicBVH
 
@@ -825,7 +864,7 @@ It can be constructed specifying the `cellSize`, which defines the size of each 
 
 ### Narrow phase
 
-The narrow-phase collision detection is performed only for pairs of entities that are potentially colliding, i.e., shapes whose AABBs overlap. The collision manifold is computed using the separating axis theorem (SAT) for convex shapes, and the collision response is computed based on the collision manifold.
+The narrow-phase collision detection is performed only for pairs of entities that are potentially colliding, i.e., shapes whose AABBs overlap. The collision manifold is computed from the closest points of the shapes, or using the separating axis theorem (SAT) when polygons overlap. Responding to the collision is left to your application, based on the manifold.
 
 
 ## License

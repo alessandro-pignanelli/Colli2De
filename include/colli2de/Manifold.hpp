@@ -18,8 +18,8 @@ constexpr std::size_t MaxManifoldPoints = 2;
 struct ManifoldPoint
 {
     Vec2 point;       // Contact point in absolute coordinates
-    Vec2 anchorA;     // Contact point relative to shape A origin
-    Vec2 anchorB;     // Contact point relative to shape B origin
+    Vec2 anchorA;     // Contact point in the local coordinates of A
+    Vec2 anchorB;     // Contact point in the local coordinates of B
     float separation; // Negative if overlapping, positive if separated
 
     // Constructors
