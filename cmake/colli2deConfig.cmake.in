@@ -1,0 +1,10 @@
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+if ("@C2D_USE_CEREAL@" AND "@USE_LOCAL_CEREAL@")
+    find_dependency(cereal)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/colli2deTargets.cmake")
+check_required_components(colli2de)

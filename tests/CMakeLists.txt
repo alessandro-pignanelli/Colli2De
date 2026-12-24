@@ -1,9 +1,3 @@
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-cmake_minimum_required(VERSION 3.16)
-
-include(CTest)
-enable_testing()
-
 # Include custom CMake modules
 include(IncludePackageWithFallback)
 
@@ -33,7 +27,7 @@ target_link_libraries(Colli2DeTests
     colli2de
 )
 
-if (WIN32)
+if (MINGW)
     target_link_libraries(Colli2DeTests
         PRIVATE
         stdc++exp # std::print
@@ -52,7 +46,7 @@ target_include_directories(Colli2DeTests
     ${CMAKE_SOURCE_DIR}/tests
 )
 
-add_test(NAME Colli2DeTests COMMAND Colli2DeTests)
+add_test(NAME Colli2DeTests COMMAND Colli2DeTests "~[Benchmark]" ${CMAKE_CURRENT_BINARY_DIR})
 
 if (C2D_BOX2D_REFERENCE_BENCHMARKS)
     message(STATUS "Building Box2D reference benchmarks")

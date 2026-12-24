@@ -1,16 +1,8 @@
-set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-cmake_minimum_required(VERSION 3.16)
-
-if (CMAKE_BUILD_TYPE STREQUAL "Debug")
-    add_compile_definitions(DBG)
-    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDebugDLL" CACHE STRING "" FORCE)
-    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,--no-demangle")
-else()
-    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL" CACHE STRING "" FORCE)
-endif()
-
-# Include custom CMake modules
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
 include(IncludePackageWithFallback)
+
+find_package(Threads REQUIRED)
 
 # Include required packages
 include_package_with_fallback(
@@ -20,8 +12,10 @@ include_package_with_fallback(
     1.4.0
     USE_LOCAL_ROBIN_MAP
 )
-if (NOT USE_LOCAL_ROBIN_MAP)
-    set(ROBIN_MAP_TARGET robin_map)
+if (USE_LOCAL_ROBIN_MAP)
+    get_target_property(ROBIN_MAP_INCLUDE_DIRECTORIES tsl::robin_map INTERFACE_INCLUDE_DIRECTORIES)
+else()
+    set(ROBIN_MAP_INCLUDE_DIRECTORIES ${tsl-robin-map_SOURCE_DIR}/include)
 endif()
 
 if (C2D_USE_CEREAL)
@@ -62,17 +56,21 @@ if (C2D_USE_CEREAL)
     )
 endif()
 
+# The headers of robin-map are installed next to the ones of the library, so the installed package does not need it
 target_link_libraries(${PROJECT_NAME}
     PUBLIC
-    tsl::robin_map
+    $<BUILD_INTERFACE:tsl::robin_map>
+    Threads::Threads
 )
+
+target_compile_features(${PROJECT_NAME} PUBLIC cxx_std_23)
+
+target_compile_definitions(${PROJECT_NAME} PRIVATE $<$<CONFIG:Debug>:DBG>)
 
 set_target_properties(${PROJECT_NAME} PROPERTIES DEBUG_POSTFIX ${CMAKE_DEBUG_POSTFIX})
 set_target_properties(${PROJECT_NAME} PROPERTIES
     VERSION ${PROJECT_VERSION}
-    SOVERSION ${PROJECT_VERSION_MAJOR}
-    CXX_STANDARD 23
-    CXX_STANDARD_REQUIRED ON
+    SOVERSION ${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR}
 )
 
 if(C2D_ENABLE_LTO)
@@ -80,26 +78,14 @@ if(C2D_ENABLE_LTO)
     set_property(TARGET ${PROJECT_NAME} PROPERTY INTERPROCEDURAL_OPTIMIZATION TRUE)
 endif()
 
-# Add support for std::execution::par
-if (MSVC)
-    # Nothing needed, works out of the box
-elseif (APPLE)
-    # Disabled
-elseif (UNIX)
-    # GCC: enable OpenMP backend
-    target_compile_options(${PROJECT_NAME} PRIVATE -fopenmp)
-    target_link_libraries(${PROJECT_NAME} PRIVATE gomp) # or omp
-endif()
-
 # ---- Include directories ----
 target_include_directories(${PROJECT_NAME}
     PUBLIC
         $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>     # during build
-        $<INSTALL_INTERFACE:include/${PROJECT_NAME}>         # after install
+        $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>     # after install
     PRIVATE
         ${PROJECT_SOURCE_DIR}/src
 )
-target_include_directories(${PROJECT_NAME} INTERFACE $<INSTALL_INTERFACE:include>)
 
 if (MSVC)
 	if (BUILD_SHARED_LIBS)
@@ -108,13 +94,17 @@ if (MSVC)
 	endif()
 
 	# Warnings
-    target_compile_options(${PROJECT_NAME} PRIVATE /W4 /WX)
+    target_compile_options(${PROJECT_NAME} PRIVATE /W4)
 
 	if (${CMAKE_CXX_COMPILER_ID} STREQUAL "Clang")
 		target_compile_options(${PROJECT_NAME} PRIVATE -Wmissing-prototypes)
 	endif()
 else()
-    target_compile_options(${PROJECT_NAME} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    target_compile_options(${PROJECT_NAME} PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if (C2D_WARNINGS_AS_ERRORS)
+    target_compile_options(${PROJECT_NAME} PRIVATE $<IF:$<CXX_COMPILER_ID:MSVC>,/WX,-Werror>)
 endif()
 
 # ---- Installation ----
@@ -122,47 +112,58 @@ endif()
 # Install the headers to include/colli2de, internal ones included: the public headers include them
 install(
     DIRECTORY ${PROJECT_SOURCE_DIR}/include/
-    DESTINATION include
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
     FILES_MATCHING PATTERN "*.hpp"
 )
 
 # Install robin-map headers (dependency of colli2de)
-if (USE_LOCAL_ROBIN_MAP)
+foreach(ROBIN_MAP_INCLUDE_DIRECTORY ${ROBIN_MAP_INCLUDE_DIRECTORIES})
     install(
-        DIRECTORY ${COLLI2DE_SOURCE_DIR}/libs/robin-map/include/
-        DESTINATION include
+        DIRECTORY ${ROBIN_MAP_INCLUDE_DIRECTORY}/tsl
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+        FILES_MATCHING PATTERN "robin_*.h"
     )
-else()
-    # When using FetchContent, install from the fetched source
+endforeach()
+
+# Install cereal headers when it is exported with the library
+if (CEREAL_TARGET)
     install(
-        DIRECTORY ${tsl-robin-map_SOURCE_DIR}/include/
-        DESTINATION include
+        DIRECTORY ${cereal_SOURCE_DIR}/include/cereal
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
     )
 endif()
 
 # Install library
 install(
-    TARGETS ${PROJECT_NAME} ${ROBIN_MAP_TARGET} ${CEREAL_TARGET}
-    EXPORT ${PROJECT_NAME}Config
+    TARGETS ${PROJECT_NAME} ${CEREAL_TARGET}
+    EXPORT ${PROJECT_NAME}Targets
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 
 # Install CMake config
+set(COLLI2DE_CMAKE_DIRECTORY "${CMAKE_INSTALL_LIBDIR}/cmake/${PROJECT_NAME}")
 install(
-    EXPORT ${PROJECT_NAME}Config
+    EXPORT ${PROJECT_NAME}Targets
     NAMESPACE ${PROJECT_NAME}::
-    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/${PROJECT_NAME}"
+    DESTINATION "${COLLI2DE_CMAKE_DIRECTORY}"
 )
 
-include(CMakePackageConfigHelpers)
+configure_package_config_file(
+    "${PROJECT_SOURCE_DIR}/cmake/colli2deConfig.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}Config.cmake"
+    INSTALL_DESTINATION "${COLLI2DE_CMAKE_DIRECTORY}"
+)
+# Before 1.0, a new minor version can break the API
 write_basic_package_version_file(
     "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}ConfigVersion.cmake"
-    VERSION ${COLLI2DE_VERSION}
-    COMPATIBILITY SameMajorVersion
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMinorVersion
 )
 install(
-    FILES "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}ConfigVersion.cmake"
-    DESTINATION "${CMAKE_INSTALL_LIBDIR}/cmake/${PROJECT_NAME}"
+    FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}Config.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/${PROJECT_NAME}ConfigVersion.cmake"
+    DESTINATION "${COLLI2DE_CMAKE_DIRECTORY}"
 )
