@@ -1,8 +1,14 @@
 #include <colli2de/Shapes.hpp>
+#include <colli2de/Constants.hpp>
+#include <colli2de/Vec2.hpp>
 #include <colli2de/internal/utils/Debug.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <utility>
 
 namespace c2d
 {

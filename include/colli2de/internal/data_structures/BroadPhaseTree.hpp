@@ -1,6 +1,8 @@
 #pragma once
 
+#include <colli2de/Constants.hpp>
 #include <colli2de/Ray.hpp>
+#include <colli2de/Vec2.hpp>
 #include <colli2de/internal/data_structures/DynamicBVH.hpp>
 #include <colli2de/internal/geometry/AABB.hpp>
 #include <colli2de/internal/utils/Debug.hpp>
@@ -8,9 +10,18 @@
 #include <colli2de/internal/utils/Serialization.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <istream>
+#include <limits>
 #include <map>
+#include <optional>
+#include <ostream>
 #include <set>
 #include <tsl/robin_map.h>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace c2d::detail
@@ -515,15 +526,13 @@ template <typename Callback>
 void BroadPhaseTree<IdType>::batchQuery(const std::vector<std::pair<AABB, BitMaskType>>& queries,
                                         Callback&& callback) const
 {
-    C2D_PARALLEL_FOR(0,
-                     queries.size(),
-                     [&](size_t i)
-                     {
-                         std::vector<IdType> hits;
-                         query(queries[i].first, hits, queries[i].second);
-                         if (!hits.empty())
-                             callback(i, hits);
-                     });
+    for (size_t i = 0; i < queries.size(); ++i)
+    {
+        std::vector<IdType> hits;
+        query(queries[i].first, hits, queries[i].second);
+        if (!hits.empty())
+            callback(i, hits);
+    }
 }
 
 template <typename IdType>

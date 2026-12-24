@@ -4,10 +4,12 @@
 #include <colli2de/Vec2.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <limits>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 namespace c2d::detail

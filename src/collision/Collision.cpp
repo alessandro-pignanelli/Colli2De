@@ -1,9 +1,17 @@
 #include <colli2de/Collision.hpp>
+#include <colli2de/Constants.hpp>
+#include <colli2de/Manifold.hpp>
+#include <colli2de/Shapes.hpp>
+#include <colli2de/Transform.hpp>
+#include <colli2de/Vec2.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
+#include <utility>
 
 namespace c2d
 {

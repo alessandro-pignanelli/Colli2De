@@ -2,6 +2,7 @@
 
 #include <colli2de/Constants.hpp>
 #include <colli2de/Ray.hpp>
+#include <colli2de/Vec2.hpp>
 #include <colli2de/internal/geometry/AABB.hpp>
 #include <colli2de/internal/utils/Debug.hpp>
 #include <colli2de/internal/utils/Methods.hpp>
@@ -9,11 +10,17 @@
 #include <colli2de/internal/utils/TraversalStack.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
-#include <functional>
+#include <istream>
+#include <limits>
 #include <memory_resource>
+#include <optional>
+#include <ostream>
 #include <ranges>
 #include <set>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -1038,15 +1045,13 @@ template <typename Callback>
 void DynamicBVH<IdType>::batchQuery(const std::vector<std::pair<AABB, BitMaskType>>& queries,
                                     Callback&& callback) const
 {
-    C2D_PARALLEL_FOR(0,
-                     queries.size(),
-                     [&](size_t i)
-                     {
-                         std::vector<IdType> hits;
-                         query(queries[i].first, hits, queries[i].second);
-                         if (!hits.empty())
-                             callback(i, hits);
-                     });
+    for (size_t i = 0; i < queries.size(); ++i)
+    {
+        std::vector<IdType> hits;
+        query(queries[i].first, hits, queries[i].second);
+        if (!hits.empty())
+            callback(i, hits);
+    }
 }
 
 // The hits are collected in a set, so the traversal order does not matter: leaves are reported as soon as their

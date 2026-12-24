@@ -2,8 +2,11 @@
 
 #include <colli2de/Vec2.hpp>
 
-#include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <format>
+#include <string>
+#include <utility>
 
 namespace c2d
 {

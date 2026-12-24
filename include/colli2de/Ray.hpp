@@ -2,7 +2,12 @@
 
 #include <colli2de/Vec2.hpp>
 
+#include <format>
 #include <sstream>
+#include <string>
+#include <type_traits>
+#include <utility>
+
 
 namespace c2d
 {

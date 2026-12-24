@@ -4,6 +4,8 @@
 #include <colli2de/internal/utils/Methods.hpp>
 
 #include <cmath>
+#include <format>
+#include <string>
 
 namespace c2d
 {

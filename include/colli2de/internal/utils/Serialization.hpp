@@ -10,6 +10,7 @@
 #include <cereal/types/vector.hpp>
 #endif
 
+#include <bit>
 #include <istream>
 #include <ostream>
 

@@ -3,10 +3,12 @@
 #include <colli2de/Ray.hpp>
 #include <colli2de/Shapes.hpp>
 #include <colli2de/Transform.hpp>
+#include <colli2de/Vec2.hpp>
 #include <colli2de/internal/utils/Methods.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 
 // Conservative bounds used to skip sweeps whose shapes cannot meet during the motion.

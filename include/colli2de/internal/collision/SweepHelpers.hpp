@@ -3,6 +3,7 @@
 #include <colli2de/Transform.hpp>
 
 #include <bit>
+#include <cstdint>
 #include <optional>
 #include <utility>
 

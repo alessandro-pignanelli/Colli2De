@@ -2,11 +2,16 @@
 
 #include <colli2de/Constants.hpp>
 #include <colli2de/Vec2.hpp>
+#include <colli2de/internal/utils/Debug.hpp>
+#include <colli2de/internal/utils/Methods.hpp>
 
 #include <array>
-#include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <format>
+#include <initializer_list>
+#include <string>
+#include <type_traits>
 #include <variant>
 
 namespace c2d

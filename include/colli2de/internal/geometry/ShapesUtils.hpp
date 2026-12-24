@@ -2,9 +2,13 @@
 
 #include <colli2de/Shapes.hpp>
 #include <colli2de/Transform.hpp>
+#include <colli2de/Vec2.hpp>
 #include <colli2de/internal/geometry/AABB.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <limits>
 
 namespace c2d::detail
 {

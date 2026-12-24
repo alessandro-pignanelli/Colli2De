@@ -537,7 +537,7 @@ TEST_CASE("BroadPhaseTree: findAllCollisions finds correct pairs", "[BroadPhaseT
     }
 }
 
-TEST_CASE("BroadPhaseTree batchQuery with multiple threads", "[BroadPhaseTree][BatchQuery]")
+TEST_CASE("BroadPhaseTree batchQuery matches single queries", "[BroadPhaseTree][BatchQuery]")
 {
     BroadPhaseTree<uint32_t> tree;
     for (uint32_t i = 0; i < 1000; ++i)

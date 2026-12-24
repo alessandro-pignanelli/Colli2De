@@ -3,11 +3,11 @@
 #include <colli2de/internal/utils/Debug.hpp>
 #include <colli2de/internal/utils/Methods.hpp>
 
-#include <cassert>
 #include <cmath>
 #include <format>
-#include <iostream>
+#include <ostream>
 #include <string>
+#include <type_traits>
 
 namespace c2d
 {

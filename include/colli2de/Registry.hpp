@@ -1,11 +1,13 @@
 #pragma once
 
 #include <colli2de/Collision.hpp>
+#include <colli2de/Constants.hpp>
 #include <colli2de/Manifold.hpp>
 #include <colli2de/Ray.hpp>
 #include <colli2de/Raycast.hpp>
 #include <colli2de/Shapes.hpp>
 #include <colli2de/Transform.hpp>
+#include <colli2de/Vec2.hpp>
 #include <colli2de/internal/data_structures/BroadPhaseTree.hpp>
 #include <colli2de/internal/geometry/AABB.hpp>
 #include <colli2de/internal/geometry/ShapesUtils.hpp>
@@ -18,9 +20,20 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <istream>
+#include <limits>
+#include <memory_resource>
+#include <optional>
+#include <ostream>
+#include <set>
 #include <stdexcept>
 #include <thread>
+#include <type_traits>
+#include <utility>
 #include <variant>
 #include <vector>
 
